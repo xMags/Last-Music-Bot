@@ -1,0 +1,164 @@
+import { Client, Guild, PermissionFlagsBits } from "discord.js";
+import { LavalinkService } from "../lavalink/lavalinkService";
+import { PlayerStore } from "../store/playerStore";
+import { LibraryStore } from "../store/libraryStore";
+import { RuntimeConfig } from "../config";
+import { Logger } from "../logger";
+import type { SpotifyCatalog } from "../spotify/spotifyCatalogService";
+import { PlayerService } from "./playerService";
+import { GuildInfo, HealthResponse, PlayerStateResponse, QueueActor, VoiceChannelSummary, VoiceChannelsResponse, TrackSummary } from "../types";
+
+export class PlayerManager {
+  private readonly services = new Map<string, PlayerService>();
+
+  constructor(
+    private readonly discordClient: Client,
+    private readonly lavalink: LavalinkService,
+    private readonly store: PlayerStore,
+    private readonly libraryStore: LibraryStore,
+    private readonly spotifyCatalog: SpotifyCatalog,
+    private readonly config: RuntimeConfig,
+    private readonly log: Logger,
+  ) {}
+
+  async initialize(): Promise<void> {
+    this.store.initialize();
+  }
+
+  getService(guildId: string): PlayerService {
+    let service = this.services.get(guildId);
+    if (!service) {
+      service = new PlayerService(
+        guildId,
+        this.discordClient,
+        this.lavalink,
+        this.spotifyCatalog,
+        this.store,
+        this.libraryStore,
+        this.config,
+        this.log
+      );
+      this.services.set(guildId, service);
+    }
+    return service;
+  }
+
+  getDashboardFallbackGuild(): string {
+    return this.config.guildId;
+  }
+
+  private getRef(guildId?: string): PlayerService {
+    return this.getService(guildId || this.getDashboardFallbackGuild());
+  }
+
+  async getHealth(): Promise<HealthResponse> {
+    return this.getRef().getHealth();
+  }
+  async getState(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).getState();
+  }
+  async getVoiceChannels(guildId?: string, userId?: string): Promise<VoiceChannelsResponse> {
+    return this.getRef(guildId).getVoiceChannels(undefined, userId);
+  }
+  async search(query: string, guildId?: string): Promise<{ results: TrackSummary[] }> {
+    return this.getRef(guildId).search(query, guildId);
+  }
+  async connect(voiceChannelId: string, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).connect(voiceChannelId);
+  }
+  async disconnect(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).disconnect();
+  }
+  async enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).enqueue(encodedTrack, undefined, actor);
+  }
+  async pause(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).pause();
+  }
+  async resume(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).resume();
+  }
+  async skip(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).skip();
+  }
+  async stop(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).stop();
+  }
+  async setVolume(volume: number, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).setVolume(volume, guildId);
+  }
+  async removeQueueItem(index: number, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).removeQueueItem(index);
+  }
+  async moveQueueItemUp(index: number, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).moveQueueItemUp(index);
+  }
+  async moveQueueItemDown(index: number, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).moveQueueItemDown(index);
+  }
+  async setBoundTextChannelId(channelId: string, guildId?: string): Promise<void> {
+    await this.getRef(guildId).setBoundTextChannelId(channelId);
+  }
+
+  async getSharedGuilds(userId: string): Promise<GuildInfo[]> {
+    const guilds = this.discordClient.guilds.cache;
+    const results: GuildInfo[] = [];
+
+    for (const guild of guilds.values()) {
+      try {
+        const member = await guild.members.fetch(userId).catch(() => null);
+        if (!member) continue;
+
+        const isAdmin = member.permissions.has(PermissionFlagsBits.ManageGuild);
+        results.push({
+          id: guild.id,
+          name: guild.name,
+          icon: guild.iconURL({ size: 64 }) ?? null,
+          isAdmin,
+        });
+      } catch {
+        // User is not in this guild, skip
+      }
+    }
+
+    return results;
+  }
+
+  getLibraryStore(): LibraryStore {
+    return this.libraryStore;
+  }
+
+  /**
+   * Returns the admin-configured text channel for bot commands in this guild,
+   * or null if no channel lock is set.
+   */
+  getCommandChannelId(guildId: string): string | null {
+    const settings = this.libraryStore.getGuildSettings(guildId);
+    return settings.defaultTextChannelId || null;
+  }
+
+  /**
+   * Returns all text and voice channels the bot can see in a guild.
+   */
+  async getGuildChannels(guildId: string): Promise<{ textChannels: { id: string; name: string }[]; voiceChannels: { id: string; name: string }[] }> {
+    const guild = this.discordClient.guilds.cache.get(guildId);
+    if (!guild) return { textChannels: [], voiceChannels: [] };
+
+    const channels = guild.channels.cache;
+    const textChannels: { id: string; name: string }[] = [];
+    const voiceChannels: { id: string; name: string }[] = [];
+
+    for (const channel of channels.values()) {
+      if (channel.type === 0) { // GuildText
+        textChannels.push({ id: channel.id, name: channel.name });
+      } else if (channel.type === 2 || channel.type === 13) { // GuildVoice or GuildStageVoice
+        voiceChannels.push({ id: channel.id, name: channel.name });
+      }
+    }
+
+    textChannels.sort((a, b) => a.name.localeCompare(b.name));
+    voiceChannels.sort((a, b) => a.name.localeCompare(b.name));
+
+    return { textChannels, voiceChannels };
+  }
+}
