@@ -1,0 +1,2234 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
+
+import {
+  ChannelType,
+  PermissionFlagsBits,
+  type Client,
+  type Guild,
+  type GuildBasedChannel,
+  type StageChannel,
+  type VoiceChannel,
+  TextChannel,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder
+} from "discord.js";
+
+import type { RuntimeConfig } from "../config";
+import { BadRequestError, ConflictError } from "../api/errors";
+import { CONTROL_PANEL_LAUNCH_BUTTON_ID } from "../discord/controlPanelIds";
+import type { Logger } from "../logger";
+import { LavalinkService } from "../lavalink/lavalinkService";
+import { AutoplayRecommendationService } from "../recommendation/autoplayRecommendationService";
+import type { SpotifyCatalog, SpotifyCatalogAlbum, SpotifyCatalogTrack } from "../spotify/spotifyCatalogService";
+import { buildRecommendationTrackKey } from "../store/libraryStore";
+import { PlayerStore } from "../store/playerStore";
+import type { LibraryStore } from "../store/libraryStore";
+import type {
+  HealthResponse,
+  GuildPlayerState,
+  MusicController,
+  PersistedSnapshot,
+  PlayerStateResponse,
+  QueueActor,
+  TrackSummary,
+  VoiceChannelSummary,
+} from "../types";
+
+type ResolvedVoiceChannel = {
+  guild: Guild;
+  channel: VoiceChannel | StageChannel;
+  summary: VoiceChannelSummary;
+};
+
+function isVoiceChannel(channel: GuildBasedChannel | null | undefined): channel is VoiceChannel | StageChannel {
+  return Boolean(
+    channel &&
+      (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice),
+  );
+}
+
+function summarizeTrack(track: any): TrackSummary {
+  const info = track?.info ?? track ?? {};
+
+  return {
+    encodedTrack: track?.encoded ?? track?.encodedTrack ?? "",
+    identifier: info.identifier ?? null,
+    title: info.title ?? "Unknown title",
+    author: info.author ?? "Unknown author",
+    durationMs: Number(info.duration ?? info.length ?? info.durationMs ?? 0),
+    uri: info.uri ?? null,
+    artworkUrl:
+      info.artworkUrl ??
+      info.thumbnail ??
+      track?.pluginInfo?.artworkUrl ??
+      null,
+    sourceName: info.sourceName ?? null,
+    isStream: Boolean(info.isStream),
+  };
+}
+
+function cloneTrack(track: TrackSummary): TrackSummary {
+  return {
+    ...track,
+    requestedByUserId: track.requestedByUserId ?? null,
+    requestedByUsername: track.requestedByUsername ?? null,
+    requestedByAvatar: track.requestedByAvatar ?? null,
+    queueSource: track.queueSource ?? "manual",
+    autoplaySeedTrackId: track.autoplaySeedTrackId ?? null,
+    recommendationReasons: [...(track.recommendationReasons ?? [])],
+  };
+}
+
+function withQueueActor(track: TrackSummary, actor?: QueueActor): TrackSummary {
+  return {
+    ...cloneTrack(track),
+    requestedByUserId: actor?.userId ?? null,
+    requestedByUsername: actor?.username ?? null,
+    requestedByAvatar: actor?.avatar ?? null,
+    queueSource: track.queueSource ?? "manual",
+  };
+}
+
+const DEFAULT_SESSION_VOLUME = 80;
+const ANNOUNCE_TRACKS_SETTING_KEY = "announceTracks";
+const AUTOPLAY_ENABLED_SETTING_KEY = "autoplayEnabled";
+const DEFAULT_VOICE_CHANNEL_SETTING_KEY = "defaultVoiceChannelId";
+const DEFAULT_VOLUME_SETTING_KEY = "defaultVolume";
+const LAST_BOUND_TEXT_CHANNEL_SETTING_KEY = "lastBoundTextChannelId";
+const ANNOUNCEMENT_TITLE_MAX_LENGTH = 32;
+const ANNOUNCEMENT_AUTHOR_MAX_LENGTH = 24;
+const ANNOUNCEMENT_PROGRESS_SEGMENTS = 22;
+const AUTOPLAY_TAIL_TARGET = 5;
+const AUTOPLAY_REFRESH_DEBOUNCE_MS = 150;
+const ANNOUNCEMENT_DEBOUNCE_MS = 750;
+const AUTOPLAY_SKIP_EARLY_THRESHOLD_MS = 45_000;
+const AUTOPLAY_SPOTIFY_SEARCH_LIMIT = 10;
+const AUTOPLAY_ARTIST_ALBUM_LIMIT = 6;
+const AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS = 2;
+const SPOTIFY_TRACK_URI_PATTERN = /(?:https?:\/\/)?open\.spotify\.com\/(?:intl-[^/]+\/)?track\/([A-Za-z0-9]+)(?:[/?].*)?$/i;
+
+function normalizeSettingValue(value: string | undefined): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function parseVolumeSetting(value: string | undefined): number {
+  const parsed = Number.parseInt(value ?? "", 10);
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_SESSION_VOLUME;
+  }
+
+  return Math.max(0, Math.min(100, parsed));
+}
+
+function normalizeTrackValue(value: string | null | undefined): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+function normalizeAutoplayMatchValue(value: string | null | undefined): string {
+  return normalizeTrackValue(normalizeAutoplaySearchTerm(value) || value);
+}
+
+function buildTrackIdentityKey(track: TrackSummary | null | undefined): string | null {
+  if (!track) {
+    return null;
+  }
+
+  const sourceName = normalizeTrackValue(track.sourceName) || "unknown";
+  const identifier = normalizeTrackValue(track.identifier);
+  if (identifier) {
+    return `${sourceName}:${identifier}`;
+  }
+
+  const uri = normalizeTrackValue(track.uri);
+  if (uri) {
+    return `uri:${uri}`;
+  }
+
+  const title = normalizeTrackValue(track.title);
+  const author = normalizeTrackValue(track.author);
+  if (!title || !author) {
+    return null;
+  }
+
+  return buildTrackMetadataKey(track);
+}
+
+function buildTrackMetadataKey(track: TrackSummary | null | undefined): string | null {
+  if (!track) {
+    return null;
+  }
+
+  const title = normalizeTrackValue(track.title);
+  const author = normalizeTrackValue(track.author);
+  if (!title || !author) {
+    return null;
+  }
+
+  const durationMs = Number.isFinite(track.durationMs) ? Math.max(0, Math.round(track.durationMs)) : 0;
+  return `meta:${title}|${author}|${durationMs}`;
+}
+
+function buildTrackLooseMatchKey(track: TrackSummary | null | undefined): string | null {
+  if (!track) {
+    return null;
+  }
+
+  const title = normalizeAutoplayMatchValue(track.title);
+  const author = normalizeAutoplayMatchValue(track.author);
+  if (!title || !author) {
+    return null;
+  }
+
+  return `loose:${title}|${author}`;
+}
+
+function buildTrackSongTitleKey(track: TrackSummary | null | undefined): string | null {
+  if (!track) {
+    return null;
+  }
+
+  const title = normalizeAutoplayMatchValue(track.title);
+  if (!title) {
+    return null;
+  }
+
+  return `song:${title}`;
+}
+
+function collectTrackSessionKeys(track: TrackSummary | null | undefined): string[] {
+  const keys = new Set<string>();
+  const identityKey = buildTrackIdentityKey(track);
+  const metadataKey = buildTrackMetadataKey(track);
+  const looseMatchKey = buildTrackLooseMatchKey(track);
+
+  if (identityKey) {
+    keys.add(identityKey);
+  }
+  if (metadataKey) {
+    keys.add(metadataKey);
+  }
+  if (looseMatchKey) {
+    keys.add(looseMatchKey);
+  }
+
+  return [...keys];
+}
+
+function collectAutoplaySessionKeys(track: TrackSummary | null | undefined): string[] {
+  const keys = new Set<string>(collectTrackSessionKeys(track));
+  const songTitleKey = buildTrackSongTitleKey(track);
+
+  if (songTitleKey) {
+    keys.add(songTitleKey);
+  }
+
+  return [...keys];
+}
+
+function extractSpotifyTrackId(track: TrackSummary | null | undefined): string | null {
+  if (!track) {
+    return null;
+  }
+
+  const spotifyUriMatch = track.uri?.match(SPOTIFY_TRACK_URI_PATTERN);
+  if (spotifyUriMatch?.[1]) {
+    return spotifyUriMatch[1];
+  }
+
+  if (normalizeTrackValue(track.sourceName) === "spotify") {
+    const identifier = normalizeTrackValue(track.identifier);
+    return identifier || null;
+  }
+
+  return null;
+}
+
+function isSpotifyTrack(track: TrackSummary | null | undefined): boolean {
+  return Boolean(extractSpotifyTrackId(track));
+}
+
+function buildSpotifyTrackUrl(trackId: string): string {
+  return `https://open.spotify.com/track/${trackId}`;
+}
+
+function extractSearchResultTracks(result: any): any[] {
+  if (Array.isArray(result?.tracks)) {
+    return result.tracks;
+  }
+
+  if (result?.track) {
+    return [result.track];
+  }
+
+  if (Array.isArray(result?.data)) {
+    return result.data;
+  }
+
+  if (result?.data && typeof result.data === "object") {
+    return [result.data];
+  }
+
+  return [];
+}
+
+function normalizeAutoplaySearchTerm(value: string | null | undefined): string {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  const bracketless = value
+    .replace(/\[[^\]]*]/g, " ")
+    .replace(/\([^\)]*\)/g, " ");
+  const strippedLeadIn = bracketless
+    .replace(/^(?:the\s+)?making\s+of\s+/i, "")
+    .replace(/^introduction\s+by\s+/i, "");
+
+  return strippedLeadIn
+    .replace(/\b(?:remaster(?:ed)?(?:\s+\d{4})?|live|version|edit|mono|stereo|karaoke|instrumental|deluxe|explicit|clean)\b/gi, " ")
+    .replace(/[|/:;,_\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildAutoplaySearchQuery(
+  title: string | null | undefined,
+  artist: string | null | undefined,
+): string {
+  const parts = [normalizeAutoplaySearchTerm(title), normalizeAutoplaySearchTerm(artist)].filter(Boolean);
+  return parts.join(" ").trim();
+}
+
+function truncateAnnouncementText(value: string | null | undefined, maxLength: number): string {
+  const source = typeof value === "string" ? value.trim() : "";
+  if (!source) {
+    return "Unknown";
+  }
+
+  if (source.length <= maxLength) {
+    return source;
+  }
+
+  return `${source.slice(0, Math.max(0, maxLength - 3))}...`;
+}
+
+function formatAnnouncementDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs)) {
+    return "--:--";
+  }
+
+  const totalSeconds = Math.floor(Math.max(0, durationMs) / 1_000);
+  const hours = Math.floor(totalSeconds / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function buildAnnouncementProgressBar(positionMs: number, durationMs: number, segments = 10): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+    return "Live stream in progress";
+  }
+
+  const clampedRatio = Math.max(0, Math.min(1, durationMs > 0 ? positionMs / durationMs : 0));
+  const cursorIndex = Math.max(0, Math.min(segments - 1, Math.round(clampedRatio * (segments - 1))));
+  const bar = Array.from({ length: segments }, (_, index) => {
+    if (index < cursorIndex) {
+      return "▬";
+    }
+
+    return index === cursorIndex ? "●" : "─";
+  }).join("");
+
+  return `${bar} ${formatAnnouncementDuration(positionMs)} / ${formatAnnouncementDuration(durationMs)}`;
+}
+
+export class PlayerService implements MusicController {
+  private activeGuildId: string;
+  private selectedVoiceChannelId: string | null = null;
+  private connected = false;
+  private playing = false;
+  private paused = false;
+  private volume = 100;
+  private current: TrackSummary | null = null;
+  private currentPositionMs = 0;
+  private queue: TrackSummary[] = [];
+  private lastError: string | null = null;
+  private updatedAt = new Date().toISOString();
+  private boundTextChannelId: string | null = null;
+
+  private readonly guilds = new Map<string, Guild>();
+  private readonly searchCache = new Map<string, TrackSummary>();
+  private readonly voiceChannels = new Map<string, VoiceChannelSummary>();
+  private readonly sessionTrackKeys = new Set<string>();
+  private readonly autoplayRecommendationService: AutoplayRecommendationService;
+  private operationChain: Promise<void> = Promise.resolve();
+  private lastPersistAt = 0;
+  private ignoreNextTrackEnd = false;
+  private ignoreNextTrackEndTimer: NodeJS.Timeout | null = null;
+  private pendingHistoryTrackEncoded: string | null = null;
+  private initializePromise: Promise<void> | null = null;
+  private sessionId = randomUUID();
+  private recentCompletedTracks: TrackSummary[] = [];
+  private recentAcceptedAutoplayTracks: TrackSummary[] = [];
+  private currentTrackStartedAt = 0;
+  private lastAutoplayFailureKey: string | null = null;
+  private lastAutoplayFailureAt = 0;
+  private autoplayRefreshTimer: NodeJS.Timeout | null = null;
+  private nowPlayingAnnouncementTimer: NodeJS.Timeout | null = null;
+
+  constructor(
+    guildId: string,
+    private readonly discordClient: Client,
+    private readonly lavalink: LavalinkService,
+    private readonly spotifyCatalog: SpotifyCatalog,
+    private readonly store: PlayerStore,
+    private readonly libraryStore: LibraryStore,
+    private readonly config: RuntimeConfig,
+    private readonly log: Logger,
+  ) {
+    this.activeGuildId = guildId;
+    this.autoplayRecommendationService = new AutoplayRecommendationService(
+      this.libraryStore,
+      this.spotifyCatalog,
+      this.lavalink,
+      this.config,
+      this.log,
+    );
+    this.bindLavalinkEvents();
+    void this.initialize();
+  }
+
+  async initialize(): Promise<void> {
+    if (this.initializePromise) {
+      return this.initializePromise;
+    }
+
+    this.initializePromise = this.performInitialize();
+    return this.initializePromise;
+  }
+
+  private async performInitialize(): Promise<void> {
+    await this.ensureGuildsLoaded();
+    const restoredSnapshot = this.restoreInMemorySnapshot();
+    if (!restoredSnapshot) {
+      await this.applyIdlePreferences(this.activeGuildId);
+    }
+    await this.restorePlayerState();
+  }
+
+  async getHealth(): Promise<HealthResponse> {
+    await this.initialize();
+    return {
+      ok: this.discordClient.isReady() && this.lavalink.getStatus().connected,
+      timestamp: new Date().toISOString(),
+      bot: this.getBotStatus(),
+      lavalink: this.lavalink.getStatus(),
+    };
+  }
+
+  async getState(): Promise<PlayerStateResponse> {
+    await this.initialize();
+    await this.refreshAllowedVoiceChannels();
+    return this.buildStateResponse();
+  }
+
+  async getVoiceChannels(_guildId?: string, userId?: string): Promise<import("../types").VoiceChannelsResponse> {
+    await this.initialize();
+    await this.refreshAllowedVoiceChannels();
+    return {
+      voiceChannels: [...this.voiceChannels.values()],
+      viewerVoiceChannelId: await this.findViewerVoiceChannelId(userId),
+    };
+  }
+
+  async search(query: string, _guildId?: string): Promise<{ results: TrackSummary[] }> {
+    await this.initialize();
+    if (!query.trim()) {
+      throw new BadRequestError("Search query must not be empty.");
+    }
+
+    const result = await this.lavalink.search(query.trim(), this.activeGuildId);
+    const tracks = ((result?.tracks ?? []) as any[])
+      .slice(0, 10)
+      .map((track) => summarizeTrack(track))
+      .filter((track) => track.encodedTrack);
+
+    tracks.forEach((track) => this.cacheTrack(track));
+
+    return { results: tracks };
+  }
+
+  async setVolume(volume: number, _guildId?: string): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const nextVolume = Math.max(0, Math.min(100, Math.round(volume)));
+      this.volume = nextVolume;
+
+      const player = this.lavalink.getPlayer(this.activeGuildId);
+      if (player && this.connected) {
+        await player.setVolume(this.volume, false);
+      }
+
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  async connect(voiceChannelId: string): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const resolved = await this.requireAllowedVoiceChannel(voiceChannelId);
+      const targetGuildId = resolved.guild.id;
+
+      if (targetGuildId !== this.activeGuildId) {
+        await this.switchActiveGuild(targetGuildId);
+      }
+
+      const channel = resolved.channel;
+      const resumePositionMs = this.getCurrentPositionMs(targetGuildId);
+      let player = this.lavalink.getPlayer(targetGuildId);
+
+      if (player && this.selectedVoiceChannelId && this.selectedVoiceChannelId !== channel.id) {
+        await player.destroy("moving to a new voice channel");
+        this.lavalink.destroyPlayer(targetGuildId);
+        player = null;
+      }
+
+      if (!player) {
+        player = this.lavalink.createPlayer({
+          guildId: targetGuildId,
+          voiceChannelId: channel.id,
+          volume: this.volume,
+        });
+      } else if (this.selectedVoiceChannelId !== channel.id) {
+        await player.changeVoiceState({
+          voiceChannelId: channel.id,
+          selfDeaf: true,
+          selfMute: false,
+        });
+      }
+
+      await player.connect();
+      await player.setVolume(this.volume, false);
+
+      this.selectedVoiceChannelId = channel.id;
+      this.connected = true;
+      this.lastError = null;
+
+      if (this.current && !this.paused) {
+        await this.playTrack(this.current, resumePositionMs);
+      } else {
+        await this.persistSnapshot();
+      }
+
+      return this.buildStateResponse();
+    });
+  }
+
+  async disconnect(): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const guildId = this.activeGuildId;
+      const player = this.lavalink.getPlayer(guildId);
+
+      this.armIgnoreTrackEnd();
+      this.connected = false;
+      this.playing = false;
+      this.paused = false;
+      this.current = null;
+      this.currentPositionMs = 0;
+      this.queue = [];
+      this.pendingHistoryTrackEncoded = null;
+      this.lastError = null;
+      this.resetAutoplaySession();
+
+      if (player) {
+        await player.stopPlaying(true, false);
+        await player.destroy("dashboard disconnect");
+        this.lavalink.destroyPlayer(guildId);
+      }
+
+      await this.applyIdlePreferences(guildId);
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  async enqueue(encodedTrack: string, _guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer();
+      const track = withQueueActor(await this.resolveTrack(encodedTrack), actor);
+
+      await this.invalidateAutoplayTail(true);
+      this.queue.push(track);
+      this.recordRecommendationEvent("queue_add_manual", track, {
+        source: "manual",
+        previousTrack: this.getAutoplaySeedTrack(),
+      });
+
+      if (!this.current) {
+        await this.startNextTrack(player);
+      } else {
+        await this.ensureAutoplayTail();
+        await this.persistSnapshot();
+      }
+
+      return this.buildStateResponse();
+    });
+  }
+
+  async pause(): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer(true);
+
+      if (!this.current) {
+        throw new ConflictError("Nothing is currently playing.");
+      }
+
+      await player.pause();
+      this.playing = false;
+      this.paused = true;
+      this.currentPositionMs = this.getCurrentPositionMs();
+      await this.persistSnapshot();
+
+      return this.buildStateResponse();
+    });
+  }
+
+  async resume(): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer(true);
+
+      if (!this.current) {
+        throw new ConflictError("Nothing is currently paused.");
+      }
+
+      await player.resume();
+      this.playing = true;
+      this.paused = false;
+      await this.persistSnapshot();
+
+      return this.buildStateResponse();
+    });
+  }
+
+  async skip(): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer(true);
+
+      if (!this.current) {
+        throw new ConflictError("Nothing is currently playing.");
+      }
+
+      const finishedTrack = cloneTrack(this.current);
+      this.recordSkipEvent(finishedTrack);
+
+      if (!this.queue.length) {
+        this.armIgnoreTrackEnd();
+        await player.stopPlaying(false, false);
+        await this.advancePlayback(player, finishedTrack);
+        return this.buildStateResponse();
+      }
+
+      this.armIgnoreTrackEnd();
+      await player.stopPlaying(false, false);
+      await this.startNextTrack(player);
+      return this.buildStateResponse();
+    });
+  }
+
+  async stop(): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer(true);
+
+      this.armIgnoreTrackEnd();
+      await player.stopPlaying(true, false);
+
+      this.current = null;
+      this.currentPositionMs = 0;
+      this.queue = [];
+      this.playing = false;
+      this.paused = false;
+      this.pendingHistoryTrackEncoded = null;
+      this.resetAutoplaySession();
+      await this.persistSnapshot();
+
+      return this.buildStateResponse();
+    });
+  }
+
+  async removeQueueItem(index: number): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      if (index < 0 || index >= this.queue.length) {
+        throw new BadRequestError("Invalid queue index.");
+      }
+      const [removedTrack] = this.queue.splice(index, 1);
+      if (removedTrack) {
+        this.recordRecommendationEvent("queue_remove", removedTrack, {
+          source: removedTrack.queueSource ?? "manual",
+          previousTrack: this.current,
+        });
+        if (removedTrack.queueSource === "autoplay") {
+          this.recordRecommendationEvent("autoplay_reject", removedTrack, {
+            source: "autoplay",
+            previousTrack: this.current,
+          });
+        } else {
+          await this.invalidateAutoplayTail(true);
+        }
+      }
+      await this.ensureAutoplayTail();
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  async moveQueueItemUp(index: number): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      if (index <= 0 || index >= this.queue.length) {
+        throw new BadRequestError("Cannot move item up at this index.");
+      }
+      if (this.queue[index]?.queueSource === "autoplay") {
+        throw new BadRequestError("Autoplay tracks cannot be reordered. Remove them or queue a manual track.");
+      }
+      await this.invalidateAutoplayTail(true);
+      if (index <= 0 || index >= this.queue.length) {
+        throw new BadRequestError("Cannot move item up at this index.");
+      }
+      const item = this.queue.splice(index, 1)[0];
+      this.queue.splice(index - 1, 0, item);
+      await this.ensureAutoplayTail();
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  async moveQueueItemDown(index: number): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      if (index < 0 || index >= this.queue.length - 1) {
+        throw new BadRequestError("Cannot move item down at this index.");
+      }
+      if (this.queue[index]?.queueSource === "autoplay") {
+        throw new BadRequestError("Autoplay tracks cannot be reordered. Remove them or queue a manual track.");
+      }
+      await this.invalidateAutoplayTail(true);
+      if (index < 0 || index >= this.queue.length - 1) {
+        throw new BadRequestError("Cannot move item down at this index.");
+      }
+      const item = this.queue.splice(index, 1)[0];
+      this.queue.splice(index + 1, 0, item);
+      await this.ensureAutoplayTail();
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  async setBoundTextChannelId(channelId: string): Promise<void> {
+    await this.initialize();
+    const normalizedChannelId = normalizeSettingValue(channelId);
+    this.boundTextChannelId = normalizedChannelId;
+    this.libraryStore.setGuildSetting(
+      this.activeGuildId,
+      LAST_BOUND_TEXT_CHANNEL_SETTING_KEY,
+      normalizedChannelId ?? "",
+    );
+  }
+
+  async getSharedGuilds(_userId: string): Promise<import("../types").GuildInfo[]> {
+    // Not implemented at service level - handled by PlayerManager
+    return [];
+  }
+
+  private bindLavalinkEvents(): void {
+    this.lavalink.manager.on("trackStart", (player: any, track: any) => {
+      if (!this.isActiveGuild(player.guildId)) {
+        return;
+      }
+
+      void this.runExclusive(async () => {
+        if (!this.current || this.current.encodedTrack !== (track?.encoded ?? "")) {
+          this.current = summarizeTrack(track);
+        }
+
+        if (
+          this.pendingHistoryTrackEncoded &&
+          this.current?.encodedTrack === this.pendingHistoryTrackEncoded &&
+          this.current.requestedByUserId
+        ) {
+          this.recordHistoryForCurrentTrack();
+        }
+
+        this.pendingHistoryTrackEncoded = null;
+        this.rememberTrackForSession(this.current);
+        if (this.current) {
+          const previousTrack = this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null;
+          this.recordRecommendationEvent("play_start", this.current, {
+            source: this.current.queueSource ?? "manual",
+            previousTrack,
+            positionMs: 0,
+          });
+          if (this.current.queueSource === "autoplay") {
+            this.recordRecommendationEvent("autoplay_accept", this.current, {
+              source: "autoplay",
+              previousTrack,
+              positionMs: 0,
+            });
+            this.rememberAcceptedAutoplayTrack(this.current);
+          }
+        }
+        this.connected = true;
+        this.playing = true;
+        this.paused = false;
+        this.currentPositionMs = 0;
+        this.currentTrackStartedAt = Date.now();
+        this.lastError = null;
+        await this.persistSnapshot();
+        this.scheduleAutoplayTailRefresh();
+        this.scheduleNowPlayingAnnouncement(this.current, 0);
+      });
+    });
+
+    this.lavalink.manager.on("playerUpdate", (_oldPlayer: any, newPlayer: any) => {
+      if (!this.isActiveGuild(newPlayer.guildId) || !this.current) {
+        return;
+      }
+
+      if (Date.now() - this.lastPersistAt < 5_000) {
+        return;
+      }
+
+      this.lastPersistAt = Date.now();
+
+      void this.runExclusive(async () => {
+        this.currentPositionMs = Number(newPlayer.position ?? 0);
+        await this.persistSnapshot();
+      });
+    });
+
+    this.lavalink.manager.on("trackEnd", (player: any) => {
+      if (!this.isActiveGuild(player.guildId)) {
+        return;
+      }
+
+      if (this.consumeIgnoredTrackEnd()) {
+        return;
+      }
+
+      void this.runExclusive(async () => {
+        const finishedTrack = this.current ? cloneTrack(this.current) : null;
+        if (finishedTrack) {
+          this.recordRecommendationEvent("play_complete", finishedTrack, {
+            source: finishedTrack.queueSource ?? "manual",
+            previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+            positionMs: this.getCurrentPositionMs(),
+          });
+          this.rememberCompletedTrack(finishedTrack);
+        }
+        await this.advancePlayback(player, finishedTrack);
+      });
+    });
+
+    // When autoSkip is false and the library's internal queue is empty,
+    // lavalink-client emits "queueEnd" instead of "trackEnd". Since we
+    // manage our own queue, we must also handle this event to advance playback.
+    this.lavalink.manager.on("queueEnd", (player: any) => {
+      if (!this.isActiveGuild(player.guildId)) {
+        return;
+      }
+
+      if (this.consumeIgnoredTrackEnd()) {
+        return;
+      }
+
+      void this.runExclusive(async () => {
+        const finishedTrack = this.current ? cloneTrack(this.current) : null;
+        if (finishedTrack) {
+          this.recordRecommendationEvent("play_complete", finishedTrack, {
+            source: finishedTrack.queueSource ?? "manual",
+            previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+            positionMs: this.getCurrentPositionMs(),
+          });
+          this.rememberCompletedTrack(finishedTrack);
+        }
+        await this.advancePlayback(player, finishedTrack);
+      });
+    });
+
+    this.lavalink.manager.on("trackError", (player: any, _track: any, payload: any) => {
+      if (!this.isActiveGuild(player.guildId)) {
+        return;
+      }
+
+      void this.runExclusive(async () => {
+        this.lastError = payload?.exception?.message ?? "Track playback failed.";
+        const failedTrack = this.current ? cloneTrack(this.current) : null;
+        if (failedTrack && this.getCurrentPositionMs() < AUTOPLAY_SKIP_EARLY_THRESHOLD_MS) {
+          this.recordRecommendationEvent("skip_early", failedTrack, {
+            source: failedTrack.queueSource ?? "manual",
+            previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+            positionMs: this.getCurrentPositionMs(),
+          });
+        }
+        await this.advancePlayback(player, failedTrack);
+      });
+    });
+
+    this.lavalink.manager.on("trackStuck", (player: any) => {
+      if (!this.isActiveGuild(player.guildId)) {
+        return;
+      }
+
+      void this.runExclusive(async () => {
+        this.lastError = "Track got stuck and was skipped.";
+        const stuckTrack = this.current ? cloneTrack(this.current) : null;
+        if (stuckTrack) {
+          this.recordRecommendationEvent("skip_early", stuckTrack, {
+            source: stuckTrack.queueSource ?? "manual",
+            previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+            positionMs: this.getCurrentPositionMs(),
+          });
+        }
+        await this.advancePlayback(player, stuckTrack);
+      });
+    });
+
+    this.lavalink.manager.on("playerDisconnect", (player: any) => {
+      if (!this.isActiveGuild(player.guildId)) {
+        return;
+      }
+
+      void this.runExclusive(async () => {
+        this.connected = false;
+        this.playing = false;
+        this.paused = false;
+        this.current = null;
+        this.currentPositionMs = 0;
+        this.queue = [];
+        this.pendingHistoryTrackEncoded = null;
+        this.resetAutoplaySession();
+        await this.applyIdlePreferences(player.guildId);
+        await this.persistSnapshot();
+      });
+    });
+  }
+
+  private async restorePlayerState(): Promise<void> {
+    const snapshot = this.store.loadSnapshot(this.activeGuildId);
+
+    if (!snapshot || !snapshot.connected || !snapshot.selectedVoiceChannelId) {
+      return;
+    }
+
+    try {
+      await this.lavalink.waitForNodeConnection();
+      await delay(750);
+    } catch (error) {
+      this.lastError = String(error);
+      this.log.warn("Skipping restore because Lavalink never connected.", { error: this.lastError });
+      await this.persistSnapshot();
+      return;
+    }
+
+    const resolved = await this.findAllowedVoiceChannel(snapshot.selectedVoiceChannelId);
+
+    if (!resolved) {
+      this.connected = false;
+      this.playing = false;
+      this.paused = false;
+      this.lastError = "Saved voice channel is missing, inaccessible, or no longer allowed.";
+      await this.persistSnapshot();
+      return;
+    }
+
+    const resumed = this.lavalink.consumeResumedPlayer(this.activeGuildId);
+
+    if (resumed) {
+      const player = this.lavalink.createPlayer({
+        guildId: this.activeGuildId,
+        voiceChannelId: resolved.channel.id,
+        nodeId: resumed.nodeId,
+        volume: this.volume,
+      });
+
+      await player.connect();
+      this.connected = true;
+      this.paused = Boolean(resumed.data?.paused ?? snapshot.paused);
+      this.playing = Boolean(resumed.data?.track && !this.paused);
+      this.currentPositionMs = Number(resumed.data?.state?.position ?? snapshot.currentPositionMs);
+
+      if (!this.current && resumed.data?.track) {
+        this.current = summarizeTrack(resumed.data.track);
+      }
+
+      await this.persistSnapshot();
+      return;
+    }
+
+    const player = this.lavalink.createPlayer({
+      guildId: this.activeGuildId,
+      voiceChannelId: resolved.channel.id,
+      volume: this.volume,
+    });
+
+    await player.connect();
+    this.connected = true;
+
+    if (this.current) {
+      await this.playTrack(this.current, snapshot.currentPositionMs);
+
+      if (snapshot.paused) {
+        await player.pause();
+        this.paused = true;
+        this.playing = false;
+        await this.persistSnapshot();
+      }
+
+      return;
+    }
+
+    await this.persistSnapshot();
+  }
+
+  private restoreInMemorySnapshot(): boolean {
+    const snapshot = this.store.loadSnapshot(this.activeGuildId);
+
+    if (!snapshot) {
+      this.resetState(this.activeGuildId);
+      return false;
+    }
+
+    this.applySnapshot(snapshot);
+    return true;
+  }
+
+  private async loadGuilds(): Promise<void> {
+    const guildEntries = await this.discordClient.guilds.fetch();
+    const guildIds = [...guildEntries.keys()].sort();
+
+    await Promise.all(guildIds.map(async (guildId) => this.loadGuild(guildId)));
+  }
+
+  private async loadGuild(guildId: string): Promise<Guild> {
+    const guild = await this.discordClient.guilds.fetch(guildId);
+    await guild.channels.fetch();
+    this.guilds.set(guild.id, guild);
+    return guild;
+  }
+
+  private async ensureGuildsLoaded(): Promise<void> {
+    const cacheGuildIds = [...this.discordClient.guilds.cache.keys()];
+
+    for (const guildId of cacheGuildIds) {
+      if (!this.guilds.has(guildId)) {
+        await this.loadGuild(guildId);
+      }
+    }
+
+    for (const guildId of [...this.guilds.keys()]) {
+      if (!this.discordClient.guilds.cache.has(guildId)) {
+        this.guilds.delete(guildId);
+      }
+    }
+  }
+
+  private pickInitialGuildId(): string {
+    if (!this.config.autoDetectedGuild && this.guilds.has(this.config.guildId)) {
+      return this.config.guildId;
+    }
+
+    const mostRecentSnapshot = this.store.loadMostRecentSnapshot();
+    if (mostRecentSnapshot && this.guilds.has(mostRecentSnapshot.guildId)) {
+      return mostRecentSnapshot.guildId;
+    }
+
+    if (this.guilds.has(this.config.guildId)) {
+      return this.config.guildId;
+    }
+
+    const fallbackGuildId = [...this.guilds.keys()].sort()[0];
+    if (!fallbackGuildId) {
+      throw new Error("Bot is not in any Discord server yet. Invite it to a server first.");
+    }
+
+    return fallbackGuildId;
+  }
+
+  private resetState(guildId: string): void {
+    this.activeGuildId = guildId;
+    this.selectedVoiceChannelId = null;
+    this.connected = false;
+    this.playing = false;
+    this.paused = false;
+    this.volume = DEFAULT_SESSION_VOLUME;
+    this.current = null;
+    this.currentPositionMs = 0;
+    this.queue = [];
+    this.lastError = null;
+    this.boundTextChannelId = null;
+    this.pendingHistoryTrackEncoded = null;
+    this.resetAutoplaySession();
+    this.updatedAt = new Date().toISOString();
+  }
+
+  private applySnapshot(snapshot: PersistedSnapshot): void {
+    this.activeGuildId = snapshot.guildId;
+    this.selectedVoiceChannelId = snapshot.selectedVoiceChannelId;
+    this.connected = snapshot.connected;
+    this.paused = snapshot.paused;
+    this.playing = !snapshot.paused && Boolean(snapshot.current);
+    this.volume = snapshot.volume;
+    this.current = snapshot.current;
+    this.currentPositionMs = snapshot.currentPositionMs;
+    this.queue = snapshot.queue.map(cloneTrack);
+    this.lastError = null;
+    this.boundTextChannelId = this.getGuildLastBoundTextChannelId(snapshot.guildId);
+    this.pendingHistoryTrackEncoded = null;
+    this.resetAutoplaySession();
+    this.updatedAt = snapshot.updatedAt;
+  }
+
+  private async refreshAllowedVoiceChannels(): Promise<void> {
+    await this.ensureGuildsLoaded();
+    this.voiceChannels.clear();
+
+    const guilds = [...this.guilds.values()].sort((left, right) => left.name.localeCompare(right.name));
+
+    for (const guild of guilds) {
+      const guildSettings = this.libraryStore.getGuildSettings(guild.id);
+      const lockedVoiceChannelId = normalizeSettingValue(guildSettings[DEFAULT_VOICE_CHANNEL_SETTING_KEY]);
+
+      for (const channel of guild.channels.cache.values()) {
+        if (!isVoiceChannel(channel)) {
+          continue;
+        }
+
+        if (lockedVoiceChannelId && channel.id !== lockedVoiceChannelId) {
+          continue;
+        }
+
+        if (this.config.allowedVoiceChannelIds.length && !this.config.allowedVoiceChannelIds.includes(channel.id)) {
+          continue;
+        }
+
+        this.voiceChannels.set(channel.id, {
+          id: channel.id,
+          guildId: guild.id,
+          guildName: guild.name,
+          name: channel.name,
+          type: String(channel.type),
+          memberCount: channel.members.size,
+        });
+      }
+    }
+  }
+
+  private async requireAllowedVoiceChannel(channelId: string): Promise<ResolvedVoiceChannel> {
+    const resolved = await this.findAllowedVoiceChannel(channelId);
+
+    if (!resolved) {
+      if (this.config.allowedVoiceChannelIds.length) {
+        throw new BadRequestError("Voice channel is not in the configured whitelist.");
+      }
+
+      throw new BadRequestError("Voice channel is not available to this dashboard.");
+    }
+
+    const me = resolved.guild.members.me ?? (await resolved.guild.members.fetchMe());
+    const permissions = resolved.channel.permissionsFor(me);
+
+    if (!permissions?.has(PermissionFlagsBits.Connect)) {
+      throw new ConflictError("The bot cannot connect to that voice channel.");
+    }
+
+    return resolved;
+  }
+
+  private async findAllowedVoiceChannel(channelId: string): Promise<ResolvedVoiceChannel | null> {
+    await this.refreshAllowedVoiceChannels();
+
+    const summary = this.voiceChannels.get(channelId);
+    if (!summary) {
+      return null;
+    }
+
+    const guild = this.guilds.get(summary.guildId) ?? (await this.loadGuild(summary.guildId));
+    const channel = guild.channels.cache.get(channelId) as VoiceChannel | StageChannel | undefined;
+
+    if (!isVoiceChannel(channel)) {
+      return null;
+    }
+
+    return {
+      guild,
+      channel,
+      summary,
+    };
+  }
+
+  private async switchActiveGuild(nextGuildId: string): Promise<void> {
+    if (nextGuildId === this.activeGuildId) {
+      return;
+    }
+
+    const previousGuildId = this.activeGuildId;
+    const previousSnapshot = this.captureSnapshot(previousGuildId, {
+      connected: false,
+      paused: false,
+    });
+
+    this.resetState(nextGuildId);
+
+    const nextSnapshot = this.store.loadSnapshot(nextGuildId);
+    if (nextSnapshot) {
+      this.applySnapshot(nextSnapshot);
+    } else {
+      await this.applyIdlePreferences(nextGuildId);
+    }
+
+    this.store.saveSnapshot(previousSnapshot);
+
+    const previousPlayer = this.lavalink.getPlayer(previousGuildId);
+    if (previousPlayer) {
+      await previousPlayer.destroy("switching active guild");
+      this.lavalink.destroyPlayer(previousGuildId);
+    }
+  }
+
+  private captureSnapshot(
+    guildId: string,
+    overrides: Partial<Pick<PersistedSnapshot, "connected" | "paused">> = {},
+  ): PersistedSnapshot {
+    const connected = overrides.connected ?? this.connected;
+    const paused = overrides.paused ?? this.paused;
+
+    return {
+      guildId,
+      selectedVoiceChannelId: this.selectedVoiceChannelId,
+      connected,
+      paused,
+      volume: this.volume,
+      current: this.current,
+      currentPositionMs: this.current ? this.getCurrentPositionMs(guildId) : 0,
+      queue: [...this.queue],
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  private async resolveTrack(encodedTrack: string): Promise<TrackSummary> {
+    const cached = this.searchCache.get(encodedTrack);
+
+    if (cached) {
+      return cloneTrack(cached);
+    }
+
+    const decodedTrack = await this.lavalink.decodeTrack(encodedTrack);
+    const track = summarizeTrack(decodedTrack);
+
+    if (!track.encodedTrack) {
+      throw new BadRequestError("Unable to decode the selected track.");
+    }
+
+    this.cacheTrack(track);
+    return cloneTrack(track);
+  }
+
+  private cacheTrack(track: TrackSummary): void {
+    const cachedTrack = {
+      ...cloneTrack(track),
+      requestedByUserId: null,
+      requestedByUsername: null,
+    };
+
+    this.searchCache.delete(track.encodedTrack);
+    this.searchCache.set(track.encodedTrack, cachedTrack);
+
+    if (this.searchCache.size > 100) {
+      const oldestKey = this.searchCache.keys().next().value;
+      if (oldestKey) {
+        this.searchCache.delete(oldestKey);
+      }
+    }
+  }
+
+  private requirePlayer(requireCurrent = false): any {
+    if (!this.connected || !this.selectedVoiceChannelId) {
+      throw new ConflictError("Bot is not connected to a voice channel.");
+    }
+
+    const player = this.lavalink.getPlayer(this.activeGuildId);
+
+    if (!player) {
+      throw new ConflictError("Player is not ready yet.");
+    }
+
+    if (requireCurrent && !this.current) {
+      throw new ConflictError("No track is currently active.");
+    }
+
+    return player;
+  }
+
+  private async playTrack(track: TrackSummary, startTimeMs = 0): Promise<void> {
+    const player = this.requirePlayer();
+
+    this.current = cloneTrack(track);
+    this.currentPositionMs = Math.max(0, startTimeMs);
+    this.playing = true;
+    this.paused = false;
+    this.connected = true;
+    this.lastError = null;
+
+    await player.setVolume(this.volume, false);
+    await player.play({
+      track: {
+        encoded: track.encodedTrack,
+      },
+      position: Math.max(0, startTimeMs),
+      paused: false,
+    });
+
+    await this.persistSnapshot();
+  }
+
+  private async startNextTrack(player?: any): Promise<void> {
+    const nextTrack = this.queue.shift() ?? null;
+
+    if (!nextTrack) {
+      await this.finishPlayback();
+      return;
+    }
+
+    player = this.ensurePlaybackPlayer(player);
+
+    if (!player.connected) {
+      await player.connect();
+    }
+
+    this.pendingHistoryTrackEncoded = nextTrack.requestedByUserId ? nextTrack.encodedTrack : null;
+    await this.playTrack(nextTrack, 0);
+    this.scheduleAutoplayTailRefresh();
+  }
+
+  private async advancePlayback(player?: any, finishedTrack?: TrackSummary | null): Promise<void> {
+    this.current = null;
+    this.currentPositionMs = 0;
+    this.playing = false;
+    this.paused = false;
+
+    if (this.queue.length) {
+      await this.startNextTrack(player);
+      return;
+    }
+
+    await this.ensureAutoplayTail({
+      seedTrackOverride: finishedTrack ?? null,
+    });
+    if (this.queue.length) {
+      await this.startNextTrack(player);
+      return;
+    }
+
+    await this.finishPlayback();
+  }
+
+  private ensurePlaybackPlayer(player?: any): any {
+    if (player && typeof player.connect === "function" && typeof player.play === "function") {
+      return player;
+    }
+
+    return this.requirePlayer();
+  }
+
+  private async finishPlayback(): Promise<void> {
+    this.current = null;
+    this.currentPositionMs = 0;
+    this.playing = false;
+    this.paused = false;
+    this.pendingHistoryTrackEncoded = null;
+    this.resetAutoplaySession();
+    await this.persistSnapshot();
+  }
+
+  private async resolveAutoplayTrack(finishedTrack: TrackSummary | null): Promise<TrackSummary | null> {
+    return finishedTrack ? this.resolveLegacyAutoplayTrack(finishedTrack) : null;
+  }
+
+  private getManualQueue(): TrackSummary[] {
+    return this.queue.filter((track) => track.queueSource !== "autoplay").map((track) => cloneTrack(track));
+  }
+
+  private getAutoplayQueue(): TrackSummary[] {
+    return this.queue.filter((track) => track.queueSource === "autoplay").map((track) => cloneTrack(track));
+  }
+
+  private getAutoplaySeedTrack(seedTrackOverride: TrackSummary | null = null): TrackSummary | null {
+    const manualQueue = this.getManualQueue();
+    const autoplayQueue = this.getAutoplayQueue();
+    return manualQueue[manualQueue.length - 1] ?? autoplayQueue[autoplayQueue.length - 1] ?? seedTrackOverride ?? this.current;
+  }
+
+  private async buildAutoplayRecommendations(options: {
+    seedTrackOverride?: TrackSummary | null;
+    targetCount?: number;
+  } = {}): Promise<TrackSummary[]> {
+    if (!this.isAutoplayEnabled() || !this.connected || !this.selectedVoiceChannelId) {
+      return [];
+    }
+
+    const seedTrack = this.getAutoplaySeedTrack(options.seedTrackOverride ?? null);
+    if (!seedTrack) {
+      return [];
+    }
+
+    const failureKey = buildRecommendationTrackKey(seedTrack);
+    if (
+      this.lastAutoplayFailureKey === failureKey &&
+      Date.now() - this.lastAutoplayFailureAt < 30_000
+    ) {
+      return [];
+    }
+
+    const requester = this.toQueueActor(seedTrack);
+    if (!requester) {
+      return [];
+    }
+
+    const requesterStillListening = await this.isRequesterInActiveVoiceChannel(requester.userId);
+    if (!requesterStillListening) {
+      return [];
+    }
+
+    try {
+      const recommendations = await this.autoplayRecommendationService.recommendTail({
+        guildId: this.activeGuildId,
+        requester,
+        seedTrack,
+        currentTrack: this.current ? cloneTrack(this.current) : null,
+        manualQueue: this.getManualQueue(),
+        existingAutoplayQueue: this.getAutoplayQueue(),
+        recentTracks: [...this.recentCompletedTracks],
+        recentAcceptedAutoplayTracks: [...this.recentAcceptedAutoplayTracks],
+        sessionTrackKeys: this.sessionTrackKeys,
+        targetCount: options.targetCount ?? AUTOPLAY_TAIL_TARGET,
+      });
+
+      if (recommendations.length) {
+        this.lastAutoplayFailureKey = null;
+        this.lastAutoplayFailureAt = 0;
+        return recommendations;
+      }
+
+      const fallbackTrack = await this.resolveLegacyAutoplayTrack(seedTrack);
+      if (fallbackTrack) {
+        this.lastAutoplayFailureKey = null;
+        this.lastAutoplayFailureAt = 0;
+        return [fallbackTrack];
+      }
+
+      return [];
+    } catch (error) {
+      this.log.warn("Autoplay recommendation generation failed; playback will stop cleanly.", {
+        guildId: this.activeGuildId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      this.lastAutoplayFailureKey = failureKey;
+      this.lastAutoplayFailureAt = Date.now();
+      return [];
+    }
+  }
+
+  private async ensureAutoplayTail(options: {
+    seedTrackOverride?: TrackSummary | null;
+    targetCount?: number;
+  } = {}): Promise<void> {
+    const manualQueue = this.getManualQueue();
+    const existingAutoplay = this.getAutoplayQueue();
+    const targetCount = Math.max(1, Math.min(10, Math.round(options.targetCount ?? AUTOPLAY_TAIL_TARGET)));
+
+    if (!this.isAutoplayEnabled()) {
+      this.queue = [...manualQueue];
+      return;
+    }
+
+    if (!options.seedTrackOverride && existingAutoplay.length >= targetCount) {
+      this.queue = [...manualQueue, ...existingAutoplay];
+      return;
+    }
+
+    if (!options.seedTrackOverride && existingAutoplay.length > 0) {
+      const recommendations = await this.buildAutoplayRecommendations({
+        ...options,
+        targetCount: targetCount - existingAutoplay.length,
+      });
+      const nextAutoplay = [...existingAutoplay];
+      const existingKeySet = new Set(existingAutoplay.map((track) => buildRecommendationTrackKey(track)));
+
+      for (const track of recommendations) {
+        const trackKey = buildRecommendationTrackKey(track);
+        if (existingKeySet.has(trackKey)) {
+          continue;
+        }
+
+        this.cacheTrack(track);
+        nextAutoplay.push(track);
+        existingKeySet.add(trackKey);
+        this.recordRecommendationEvent("queue_add_autoplay", track, {
+          source: "autoplay",
+          previousTrack: this.current ?? options.seedTrackOverride ?? null,
+        });
+      }
+
+      this.queue = [...manualQueue, ...nextAutoplay];
+      return;
+    }
+
+    const recommendations = await this.buildAutoplayRecommendations({
+      ...options,
+      targetCount,
+    });
+    const existingKeys = existingAutoplay.map((track) => buildRecommendationTrackKey(track));
+    const nextKeys = recommendations.map((track) => buildRecommendationTrackKey(track));
+
+    if (
+      existingKeys.length === nextKeys.length &&
+      existingKeys.every((key, index) => key === nextKeys[index])
+    ) {
+      this.queue = [...manualQueue, ...existingAutoplay];
+      return;
+    }
+
+    this.queue = [...manualQueue];
+    const existingKeySet = new Set(existingKeys);
+
+    for (const track of recommendations) {
+      this.cacheTrack(track);
+      this.queue.push(track);
+
+      if (!existingKeySet.has(buildRecommendationTrackKey(track))) {
+        this.recordRecommendationEvent("queue_add_autoplay", track, {
+          source: "autoplay",
+          previousTrack: this.current ?? options.seedTrackOverride ?? null,
+        });
+      }
+    }
+  }
+
+  private async invalidateAutoplayTail(recordReject = false): Promise<TrackSummary[]> {
+    const autoplayQueue = this.getAutoplayQueue();
+    if (!autoplayQueue.length) {
+      this.queue = this.getManualQueue();
+      return [];
+    }
+
+    this.queue = this.getManualQueue();
+
+    if (recordReject) {
+      for (const track of autoplayQueue) {
+        this.recordRecommendationEvent("autoplay_reject", track, {
+          source: "autoplay",
+          previousTrack: this.current,
+        });
+      }
+    }
+
+    return autoplayQueue;
+  }
+
+  private async resolveLegacyAutoplayTrack(finishedTrack: TrackSummary): Promise<TrackSummary | null> {
+    if (!this.spotifyCatalog.isConfigured()) {
+      return null;
+    }
+
+    const requester = this.toQueueActor(finishedTrack);
+    if (!requester) {
+      return null;
+    }
+
+    try {
+      const seedTrack = await this.resolveLegacySpotifySeedTrack(finishedTrack);
+      if (!seedTrack) {
+        return null;
+      }
+
+      const seenSpotifyTrackIds = new Set<string>();
+      const catalogCandidates = await this.buildLegacySpotifyAutoplayCandidates(seedTrack, finishedTrack);
+
+      for (const catalogCandidate of catalogCandidates) {
+        const spotifyTrackId = normalizeTrackValue(catalogCandidate.id);
+        if (!spotifyTrackId || seenSpotifyTrackIds.has(spotifyTrackId)) {
+          continue;
+        }
+
+        seenSpotifyTrackIds.add(spotifyTrackId);
+
+        const preResolvedCandidate = this.toLegacyAutoplayCatalogTrackSummary(catalogCandidate, requester);
+        if (!this.isFreshLegacyAutoplayCandidate(preResolvedCandidate, finishedTrack)) {
+          continue;
+        }
+
+        const playableCandidate = await this.resolveLegacyPlayableAutoplayCandidate(catalogCandidate, requester);
+        if (!playableCandidate) {
+          continue;
+        }
+
+        if (!this.isFreshLegacyAutoplayCandidate(playableCandidate, finishedTrack)) {
+          continue;
+        }
+
+        return playableCandidate;
+      }
+    } catch (error) {
+      this.log.warn("Legacy autoplay fallback lookup failed; playback will stop cleanly.", {
+        guildId: this.activeGuildId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    return null;
+  }
+
+  private async resolveLegacySpotifySeedTrack(track: TrackSummary): Promise<SpotifyCatalogTrack | null> {
+    const directTrackId = extractSpotifyTrackId(track);
+    if (directTrackId && isSpotifyTrack(track)) {
+      try {
+        const directTrack = await this.spotifyCatalog.getTrack(directTrackId);
+        if (directTrack) {
+          return directTrack;
+        }
+      } catch (error) {
+        this.log.warn("Spotify direct track lookup failed during legacy autoplay bootstrap; falling back to search.", {
+          guildId: this.activeGuildId,
+          trackId: directTrackId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    const query = buildAutoplaySearchQuery(track.title, track.author);
+    if (!query) {
+      return null;
+    }
+
+    const resolvedTracks = await this.spotifyCatalog.searchTracks(query, AUTOPLAY_SPOTIFY_SEARCH_LIMIT);
+    return this.pickBestLegacySpotifyTrackMatch(track, resolvedTracks);
+  }
+
+  private async buildLegacySpotifyAutoplayCandidates(
+    seedTrack: SpotifyCatalogTrack,
+    finishedTrack: TrackSummary,
+  ): Promise<SpotifyCatalogTrack[]> {
+    const candidates: SpotifyCatalogTrack[] = [];
+    const normalizedTitle = normalizeAutoplaySearchTerm(finishedTrack.title || seedTrack.name);
+    const primaryArtist = seedTrack.artists[0] ?? null;
+    const primaryArtistName = normalizeAutoplaySearchTerm(primaryArtist?.name ?? finishedTrack.author);
+
+    if (normalizedTitle && primaryArtistName) {
+      candidates.push(
+        ...(await this.spotifyCatalog.searchTracks(
+          buildAutoplaySearchQuery(normalizedTitle, primaryArtistName),
+          AUTOPLAY_SPOTIFY_SEARCH_LIMIT,
+        )),
+      );
+    }
+
+    if (primaryArtistName) {
+      candidates.push(
+        ...(await this.spotifyCatalog.searchTracks(primaryArtistName, AUTOPLAY_SPOTIFY_SEARCH_LIMIT)),
+      );
+    }
+
+    if (seedTrack.albumId) {
+      const album = await this.spotifyCatalog.getAlbum(seedTrack.albumId);
+      if (album) {
+        candidates.push(...album.tracks);
+      }
+    }
+
+    if (primaryArtist?.id) {
+      candidates.push(...(await this.collectTracksFromLegacyArtistAlbums(primaryArtist.id, seedTrack.albumId)));
+    }
+
+    if (normalizedTitle) {
+      candidates.push(
+        ...(await this.spotifyCatalog.searchTracks(normalizedTitle, AUTOPLAY_SPOTIFY_SEARCH_LIMIT)),
+      );
+    }
+
+    return candidates;
+  }
+
+  private async collectTracksFromLegacyArtistAlbums(
+    artistId: string,
+    seedAlbumId: string | null,
+  ): Promise<SpotifyCatalogTrack[]> {
+    const albums = await this.spotifyCatalog.getArtistAlbums(artistId, AUTOPLAY_ARTIST_ALBUM_LIMIT);
+    const candidateAlbums = albums.filter((album) => album.id !== seedAlbumId).slice(0, AUTOPLAY_ARTIST_ALBUM_LIMIT);
+    const populatedAlbums = (
+      await Promise.all(
+        candidateAlbums.map(async (album) => {
+          try {
+            return await this.spotifyCatalog.getAlbum(album.id);
+          } catch {
+            return null;
+          }
+        }),
+      )
+    ).filter(Boolean) as SpotifyCatalogAlbum[];
+    const tracks: SpotifyCatalogTrack[] = [];
+
+    for (let round = 0; round < AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS; round += 1) {
+      for (const album of populatedAlbums) {
+        const track = album.tracks[round];
+        if (track) {
+          tracks.push(track);
+        }
+      }
+    }
+
+    for (const album of populatedAlbums) {
+      if (album.tracks.length > AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS) {
+        tracks.push(...album.tracks.slice(AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS));
+      }
+    }
+
+    return tracks;
+  }
+
+  private pickBestLegacySpotifyTrackMatch(
+    seedTrack: TrackSummary,
+    candidates: SpotifyCatalogTrack[],
+  ): SpotifyCatalogTrack | null {
+    const normalizedSeedTitle = normalizeTrackValue(normalizeAutoplaySearchTerm(seedTrack.title) || seedTrack.title);
+    const normalizedSeedAuthor = normalizeTrackValue(seedTrack.author);
+    let bestMatch: { track: SpotifyCatalogTrack; score: number } | null = null;
+
+    for (const candidate of candidates) {
+      const normalizedCandidateTitle = normalizeTrackValue(
+        normalizeAutoplaySearchTerm(candidate.name) || candidate.name,
+      );
+      const normalizedCandidateArtists = normalizeTrackValue(candidate.artists.map((artist) => artist.name).join(" "));
+      let score = 0;
+
+      if (normalizedSeedTitle && normalizedCandidateTitle) {
+        if (normalizedCandidateTitle === normalizedSeedTitle) {
+          score += 6;
+        } else if (
+          normalizedCandidateTitle.includes(normalizedSeedTitle) ||
+          normalizedSeedTitle.includes(normalizedCandidateTitle)
+        ) {
+          score += 4;
+        }
+      }
+
+      if (normalizedSeedAuthor && normalizedCandidateArtists) {
+        if (normalizedCandidateArtists === normalizedSeedAuthor) {
+          score += 4;
+        } else if (
+          normalizedCandidateArtists.includes(normalizedSeedAuthor) ||
+          normalizedSeedAuthor.includes(normalizedCandidateArtists)
+        ) {
+          score += 2;
+        }
+      }
+
+      if (!bestMatch || score > bestMatch.score) {
+        bestMatch = { track: candidate, score };
+      }
+    }
+
+    return bestMatch?.track ?? candidates[0] ?? null;
+  }
+
+  private toLegacyAutoplayCatalogTrackSummary(candidate: SpotifyCatalogTrack, actor: QueueActor): TrackSummary {
+    return {
+      encodedTrack: "",
+      identifier: candidate.id,
+      title: candidate.name,
+      author: candidate.artists.map((artist) => artist.name).filter(Boolean).join(", ") || "Unknown artist",
+      durationMs: candidate.durationMs,
+      uri: buildSpotifyTrackUrl(candidate.id),
+      artworkUrl: null,
+      sourceName: "spotify",
+      isStream: false,
+      requestedByUserId: actor.userId,
+      requestedByUsername: actor.username,
+      requestedByAvatar: actor.avatar ?? null,
+      queueSource: "autoplay",
+      autoplaySeedTrackId: null,
+      recommendationReasons: ["Spotify continuation fallback"],
+    };
+  }
+
+  private async resolveLegacyPlayableAutoplayCandidate(
+    candidate: SpotifyCatalogTrack,
+    actor: QueueActor,
+  ): Promise<TrackSummary | null> {
+    try {
+      const result = await this.lavalink.searchRaw(buildSpotifyTrackUrl(candidate.id), this.activeGuildId);
+      const resolvedTrack = extractSearchResultTracks(result)
+        .map((rawTrack) => summarizeTrack(rawTrack))
+        .find((track) => track.encodedTrack);
+
+      if (!resolvedTrack) {
+        return null;
+      }
+
+      const autoplayTrack = withQueueActor(resolvedTrack, actor);
+      autoplayTrack.queueSource = "autoplay";
+      autoplayTrack.recommendationReasons = ["Spotify continuation fallback"];
+      this.cacheTrack(autoplayTrack);
+      return autoplayTrack;
+    } catch (error) {
+      this.log.warn("Legacy autoplay candidate failed to resolve through Lavalink and was skipped.", {
+        guildId: this.activeGuildId,
+        candidateTrackId: candidate.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  }
+
+  private isFreshLegacyAutoplayCandidate(candidate: TrackSummary, finishedTrack: TrackSummary): boolean {
+    const candidateKeys = collectAutoplaySessionKeys(candidate);
+    if (!candidateKeys.length) {
+      return false;
+    }
+
+    const finishedTrackKeys = collectAutoplaySessionKeys(finishedTrack);
+    if (candidateKeys.some((key) => finishedTrackKeys.includes(key))) {
+      return false;
+    }
+
+    if (candidateKeys.some((key) => this.sessionTrackKeys.has(key))) {
+      return false;
+    }
+
+    if (this.current) {
+      const currentKeys = collectAutoplaySessionKeys(this.current);
+      if (candidateKeys.some((key) => currentKeys.includes(key))) {
+        return false;
+      }
+    }
+
+    return !this.queue.some((queuedTrack) => {
+      const queuedKeys = collectAutoplaySessionKeys(queuedTrack);
+      return candidateKeys.some((key) => queuedKeys.includes(key));
+    });
+  }
+
+  private isAutoplayEnabled(): boolean {
+    const settings = this.libraryStore.getGuildSettings(this.activeGuildId);
+    return settings[AUTOPLAY_ENABLED_SETTING_KEY] === "true";
+  }
+
+  private async isRequesterInActiveVoiceChannel(userId: string): Promise<boolean> {
+    if (!this.selectedVoiceChannelId) {
+      return false;
+    }
+
+    const guild = this.guilds.get(this.activeGuildId) ?? (await this.loadGuild(this.activeGuildId));
+    const member = await guild.members.fetch(userId).catch(() => null);
+    return member?.voice?.channelId === this.selectedVoiceChannelId;
+  }
+
+  private toQueueActor(track: TrackSummary): QueueActor | null {
+    if (!track.requestedByUserId || !track.requestedByUsername) {
+      return null;
+    }
+
+    return {
+      userId: track.requestedByUserId,
+      username: track.requestedByUsername,
+      avatar: track.requestedByAvatar ?? null,
+    };
+  }
+
+  private rememberTrackForSession(track: TrackSummary | null): void {
+    collectAutoplaySessionKeys(track).forEach((trackKey) => this.sessionTrackKeys.add(trackKey));
+  }
+
+  private clearSessionTrackMemory(): void {
+    this.sessionTrackKeys.clear();
+  }
+
+  private rememberCompletedTrack(track: TrackSummary): void {
+    this.recentCompletedTracks.push(cloneTrack(track));
+    if (this.recentCompletedTracks.length > 8) {
+      this.recentCompletedTracks.splice(0, this.recentCompletedTracks.length - 8);
+    }
+  }
+
+  private rememberAcceptedAutoplayTrack(track: TrackSummary): void {
+    this.recentAcceptedAutoplayTracks.push(cloneTrack(track));
+    if (this.recentAcceptedAutoplayTracks.length > 5) {
+      this.recentAcceptedAutoplayTracks.splice(0, this.recentAcceptedAutoplayTracks.length - 5);
+    }
+  }
+
+  private resetAutoplaySession(): void {
+    this.clearScheduledAutoplayTailRefresh();
+    this.clearScheduledNowPlayingAnnouncement();
+    this.clearSessionTrackMemory();
+    this.recentCompletedTracks = [];
+    this.recentAcceptedAutoplayTracks = [];
+    this.currentTrackStartedAt = 0;
+    this.lastAutoplayFailureKey = null;
+    this.lastAutoplayFailureAt = 0;
+    this.sessionId = randomUUID();
+  }
+
+  private recordRecommendationEvent(
+    type: import("../store/libraryStore").RecommendationEventType,
+    track: TrackSummary,
+    options: {
+      source?: "manual" | "autoplay" | null;
+      previousTrack?: TrackSummary | null;
+      positionMs?: number | null;
+      metadata?: Record<string, string | number | boolean | null> | null;
+    } = {},
+  ): void {
+    try {
+      this.libraryStore.recordRecommendationEvent({
+        type,
+        userId: track.requestedByUserId ?? null,
+        guildId: this.activeGuildId,
+        sessionId: this.sessionId,
+        source: options.source ?? track.queueSource ?? "manual",
+        track,
+        previousTrack: options.previousTrack ?? null,
+        positionMs: options.positionMs ?? null,
+        metadata: options.metadata ?? null,
+      });
+    } catch (error) {
+      this.log.warn("Failed to record recommendation event.", {
+        guildId: this.activeGuildId,
+        type,
+        trackKey: buildRecommendationTrackKey(track),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private clearScheduledAutoplayTailRefresh(): void {
+    if (this.autoplayRefreshTimer) {
+      clearTimeout(this.autoplayRefreshTimer);
+      this.autoplayRefreshTimer = null;
+    }
+  }
+
+  private scheduleAutoplayTailRefresh(delayMs = AUTOPLAY_REFRESH_DEBOUNCE_MS): void {
+    this.clearScheduledAutoplayTailRefresh();
+    this.autoplayRefreshTimer = setTimeout(() => {
+      this.autoplayRefreshTimer = null;
+      void this.runExclusive(async () => {
+        if (!this.connected || !this.current) {
+          return;
+        }
+
+        await this.ensureAutoplayTail();
+        await this.persistSnapshot();
+      });
+    }, delayMs);
+  }
+
+  private clearScheduledNowPlayingAnnouncement(): void {
+    if (this.nowPlayingAnnouncementTimer) {
+      clearTimeout(this.nowPlayingAnnouncementTimer);
+      this.nowPlayingAnnouncementTimer = null;
+    }
+  }
+
+  private scheduleNowPlayingAnnouncement(
+    track: TrackSummary | null,
+    positionMs: number,
+    delayMs = ANNOUNCEMENT_DEBOUNCE_MS,
+  ): void {
+    this.clearScheduledNowPlayingAnnouncement();
+    if (!track) {
+      return;
+    }
+
+    const trackSnapshot = cloneTrack(track);
+    const boundTextChannelId = this.boundTextChannelId;
+    const guildId = this.activeGuildId;
+
+    this.nowPlayingAnnouncementTimer = setTimeout(() => {
+      this.nowPlayingAnnouncementTimer = null;
+      void this.sendNowPlayingMessage(trackSnapshot, positionMs, boundTextChannelId, guildId);
+    }, delayMs);
+  }
+
+  private recordSkipEvent(track: TrackSummary): void {
+    const positionMs = this.getCurrentPositionMs();
+    this.recordRecommendationEvent("skip_explicit", track, {
+      source: track.queueSource ?? "manual",
+      previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+      positionMs,
+    });
+    if (positionMs < AUTOPLAY_SKIP_EARLY_THRESHOLD_MS) {
+      this.recordRecommendationEvent("skip_early", track, {
+        source: track.queueSource ?? "manual",
+        previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+        positionMs,
+      });
+    }
+    if (track.queueSource === "autoplay") {
+      this.recordRecommendationEvent("autoplay_reject", track, {
+        source: "autoplay",
+        previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+        positionMs,
+      });
+    }
+  }
+
+  private recordHistoryForCurrentTrack(): void {
+    if (!this.current?.requestedByUserId) {
+      return;
+    }
+
+    // Check if user has opted out of history saving
+    try {
+      const userSettings = this.libraryStore.getSettings(this.current.requestedByUserId);
+      if (userSettings.saveHistory === "false") {
+        return;
+      }
+    } catch {
+      // Default to saving history
+    }
+
+    try {
+      this.libraryStore.addHistoryTrack(this.current.requestedByUserId, this.activeGuildId, this.current);
+    } catch (error) {
+      this.log.error("Failed to write listening history.", {
+        error: error instanceof Error ? error.message : String(error),
+        guildId: this.activeGuildId,
+        track: this.current.encodedTrack,
+      });
+    }
+  }
+
+  private getCurrentPositionMs(guildId = this.activeGuildId): number {
+    const player = this.lavalink.getPlayer(guildId);
+    if (player?.position) {
+      return Number(player.position);
+    }
+
+    return this.currentPositionMs;
+  }
+
+  private async persistSnapshot(): Promise<void> {
+    this.updatedAt = new Date().toISOString();
+    this.lastPersistAt = Date.now();
+
+    this.store.saveSnapshot({
+      guildId: this.activeGuildId,
+      selectedVoiceChannelId: this.selectedVoiceChannelId,
+      connected: this.connected,
+      paused: this.paused,
+      volume: this.volume,
+      current: this.current,
+      currentPositionMs: this.current ? this.getCurrentPositionMs() : 0,
+      queue: [...this.queue],
+      updatedAt: this.updatedAt,
+    });
+  }
+
+  private buildStateResponse(): PlayerStateResponse {
+    const guild = this.guilds.get(this.activeGuildId) ?? null;
+
+    return {
+      guildId: this.activeGuildId,
+      guildName: guild?.name ?? null,
+      bot: this.getBotStatus(),
+      lavalink: this.lavalink.getStatus(),
+      selectedVoiceChannelId: this.selectedVoiceChannelId,
+      allowedVoiceChannels: [...this.voiceChannels.values()],
+      connected: this.connected,
+      playing: this.playing,
+      paused: this.paused,
+      volume: this.volume,
+      current: this.current,
+      currentPositionMs: this.current ? this.getCurrentPositionMs() : 0,
+      queue: [...this.queue],
+      lastError: this.lastError,
+      updatedAt: this.updatedAt,
+    };
+  }
+
+  private getBotStatus() {
+    const user = this.discordClient.user;
+    const guild = this.guilds.get(this.activeGuildId) ?? null;
+
+    return {
+      ready: this.discordClient.isReady(),
+      userTag: user ? `${user.username}${user.discriminator && user.discriminator !== "0" ? `#${user.discriminator}` : ""}` : null,
+      guildId: this.activeGuildId,
+      guildName: guild?.name ?? null,
+    };
+  }
+
+  private isActiveGuild(guildId: string): boolean {
+    return guildId === this.activeGuildId;
+  }
+
+  private runExclusive<T>(operation: () => Promise<T>): Promise<T> {
+    const nextOperation = this.operationChain.then(operation, operation);
+    this.operationChain = nextOperation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return nextOperation;
+  }
+
+  private armIgnoreTrackEnd(): void {
+    this.ignoreNextTrackEnd = true;
+
+    if (this.ignoreNextTrackEndTimer) {
+      clearTimeout(this.ignoreNextTrackEndTimer);
+    }
+
+    this.ignoreNextTrackEndTimer = setTimeout(() => {
+      this.ignoreNextTrackEnd = false;
+      this.ignoreNextTrackEndTimer = null;
+    }, 2_000);
+  }
+
+  private consumeIgnoredTrackEnd(): boolean {
+    const shouldIgnore = this.ignoreNextTrackEnd;
+
+    if (shouldIgnore) {
+      this.ignoreNextTrackEnd = false;
+      if (this.ignoreNextTrackEndTimer) {
+        clearTimeout(this.ignoreNextTrackEndTimer);
+        this.ignoreNextTrackEndTimer = null;
+      }
+    }
+
+    return shouldIgnore;
+  }
+
+  private async sendNowPlayingMessage(
+    track: TrackSummary | null = this.current ? cloneTrack(this.current) : null,
+    positionMs = this.currentPositionMs,
+    boundTextChannelId = this.boundTextChannelId,
+    guildId = this.activeGuildId,
+  ) {
+    if (!boundTextChannelId || !track) return;
+
+    const guildSettings = this.libraryStore.getGuildSettings(guildId);
+    if (guildSettings[ANNOUNCE_TRACKS_SETTING_KEY] === "false") return;
+
+    try {
+      let channel = this.discordClient.channels.cache.get(boundTextChannelId) ?? null;
+      if (!channel && typeof this.discordClient.channels.fetch === "function") {
+        channel = await this.discordClient.channels.fetch(boundTextChannelId).catch(() => null);
+      }
+      if (!channel || !("send" in channel)) return;
+
+        const title = truncateAnnouncementText(track.title, ANNOUNCEMENT_TITLE_MAX_LENGTH);
+        const author = truncateAnnouncementText(track.author, ANNOUNCEMENT_AUTHOR_MAX_LENGTH);
+        const duration = track.isStream ? "LIVE" : formatAnnouncementDuration(track.durationMs);
+        const progress = buildAnnouncementProgressBar(
+          positionMs,
+          track.durationMs,
+          ANNOUNCEMENT_PROGRESS_SEGMENTS,
+        );
+
+        const embed = new EmbedBuilder()
+          .setColor("#43d9bd")
+          .setTitle("Now Playing")
+          .setDescription(
+            [
+              `**${title}**`,
+              `${author} • ${duration}`,
+              progress,
+            ].join("\n"),
+          )
+          .setThumbnail(track.artworkUrl || null);
+
+      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setLabel("Open Web Control")
+          .setEmoji("🌐")
+          .setStyle(ButtonStyle.Link)
+          .setURL(this.config.webUrl || "http://127.0.0.1:3000"),
+        new ButtonBuilder()
+          .setCustomId(CONTROL_PANEL_LAUNCH_BUTTON_ID)
+          .setLabel("Open Command Panel")
+          .setEmoji("🎛️")
+          .setStyle(ButtonStyle.Secondary),
+      );
+
+      await (channel as any).send({
+        embeds: [embed],
+        components: [row],
+      });
+    } catch (e) {
+      this.log.error("Failed to send Now Playing message.", { error: String(e) });
+    }
+  }
+
+  private getGuildLastBoundTextChannelId(guildId: string): string | null {
+    const settings = this.libraryStore.getGuildSettings(guildId);
+    return normalizeSettingValue(settings[LAST_BOUND_TEXT_CHANNEL_SETTING_KEY]);
+  }
+
+  private async applyIdlePreferences(guildId: string): Promise<void> {
+    const settings = this.libraryStore.getGuildSettings(guildId);
+    this.activeGuildId = guildId;
+    this.volume = parseVolumeSetting(settings[DEFAULT_VOLUME_SETTING_KEY]);
+    this.boundTextChannelId = normalizeSettingValue(settings[LAST_BOUND_TEXT_CHANNEL_SETTING_KEY]);
+    this.selectedVoiceChannelId = await this.resolvePreferredVoiceChannelId(
+      normalizeSettingValue(settings[DEFAULT_VOICE_CHANNEL_SETTING_KEY]),
+    );
+  }
+
+  private async resolvePreferredVoiceChannelId(channelId: string | null): Promise<string | null> {
+    if (!channelId) {
+      return null;
+    }
+
+    const resolved = await this.findAllowedVoiceChannel(channelId);
+    return resolved?.channel.id ?? null;
+  }
+
+  private async findViewerVoiceChannelId(userId?: string): Promise<string | null> {
+    if (!userId) {
+      return null;
+    }
+
+    const guilds = [...this.guilds.values()].sort((left, right) => left.name.localeCompare(right.name));
+
+    for (const guild of guilds) {
+      const member = await guild.members.fetch(userId).catch(() => null);
+      const channelId = member?.voice?.channelId ?? null;
+      if (!channelId || !this.voiceChannels.has(channelId)) {
+        continue;
+      }
+
+      return channelId;
+    }
+
+    return null;
+  }
+}

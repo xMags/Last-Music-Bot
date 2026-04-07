@@ -1,0 +1,129 @@
+export type TrackSummary = {
+  encodedTrack: string;
+  identifier: string | null;
+  title: string;
+  author: string;
+  durationMs: number;
+  uri: string | null;
+  artworkUrl: string | null;
+  sourceName: string | null;
+  isStream: boolean;
+  requestedByUserId?: string | null;
+  requestedByUsername?: string | null;
+  requestedByAvatar?: string | null;
+  queueSource?: "manual" | "autoplay" | null;
+  autoplaySeedTrackId?: string | null;
+  recommendationReasons?: string[] | null;
+};
+
+export type QueueActor = {
+  userId: string;
+  username: string;
+  avatar?: string | null;
+};
+
+export type VoiceChannelSummary = {
+  id: string;
+  guildId: string;
+  guildName: string;
+  name: string;
+  type: string;
+  memberCount: number;
+};
+
+export type VoiceChannelsResponse = {
+  voiceChannels: VoiceChannelSummary[];
+  viewerVoiceChannelId: string | null;
+};
+
+export type GuildInfo = {
+  id: string;
+  name: string;
+  icon: string | null;
+  isAdmin: boolean;
+};
+
+export type LavalinkStatus = {
+  connected: boolean;
+  nodeId: string | null;
+  sessionResumed: boolean;
+  lastError: string | null;
+};
+
+export type BotStatus = {
+  ready: boolean;
+  userTag: string | null;
+  guildId: string;
+  guildName: string | null;
+};
+
+export type PlayerStateResponse = {
+  guildId: string;
+  guildName: string | null;
+  bot: BotStatus;
+  lavalink: LavalinkStatus;
+  selectedVoiceChannelId: string | null;
+  allowedVoiceChannels: VoiceChannelSummary[];
+  connected: boolean;
+  playing: boolean;
+  paused: boolean;
+  volume: number;
+  current: TrackSummary | null;
+  currentPositionMs: number;
+  queue: TrackSummary[];
+  lastError: string | null;
+  updatedAt: string;
+};
+
+export type GuildPlayerState = {
+  guildId: string;
+  selectedVoiceChannelId: string | null;
+  connected: boolean;
+  playing: boolean;
+  paused: boolean;
+  volume: number;
+  current: TrackSummary | null;
+  currentPositionMs: number;
+  queue: TrackSummary[];
+  lastError: string | null;
+  updatedAt: string;
+};
+
+export type HealthResponse = {
+  ok: boolean;
+  timestamp: string;
+  bot: BotStatus;
+  lavalink: LavalinkStatus;
+};
+
+export type PersistedSnapshot = {
+  guildId: string;
+  selectedVoiceChannelId: string | null;
+  connected: boolean;
+  paused: boolean;
+  volume: number;
+  current: TrackSummary | null;
+  currentPositionMs: number;
+  queue: TrackSummary[];
+  updatedAt: string;
+};
+
+export interface MusicController {
+  getHealth(): Promise<HealthResponse>;
+  getState(guildId?: string): Promise<PlayerStateResponse>;
+  getVoiceChannels(guildId?: string, userId?: string): Promise<VoiceChannelsResponse>;
+  search(query: string, guildId?: string): Promise<{ results: TrackSummary[] }>;
+  connect(voiceChannelId: string, guildId?: string): Promise<PlayerStateResponse>;
+  disconnect(guildId?: string): Promise<PlayerStateResponse>;
+  enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse>;
+  pause(guildId?: string): Promise<PlayerStateResponse>;
+  resume(guildId?: string): Promise<PlayerStateResponse>;
+  skip(guildId?: string): Promise<PlayerStateResponse>;
+  stop(guildId?: string): Promise<PlayerStateResponse>;
+  setVolume(volume: number, guildId?: string): Promise<PlayerStateResponse>;
+  removeQueueItem(index: number, guildId?: string): Promise<PlayerStateResponse>;
+  moveQueueItemUp(index: number, guildId?: string): Promise<PlayerStateResponse>;
+  moveQueueItemDown(index: number, guildId?: string): Promise<PlayerStateResponse>;
+  setBoundTextChannelId(channelId: string, guildId?: string): Promise<void>;
+  getSharedGuilds(userId: string): Promise<GuildInfo[]>;
+}
