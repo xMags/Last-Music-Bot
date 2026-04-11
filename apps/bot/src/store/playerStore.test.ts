@@ -20,6 +20,30 @@ describe("PlayerStore", () => {
     }
   });
 
+  it("initializes a fresh schema before saving snapshots", () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-bot-"));
+    const dbPath = path.join(tempDir, "player.db");
+    store = new PlayerStore(dbPath);
+
+    store.initialize();
+
+    expect(() =>
+      store?.saveSnapshot({
+        guildId: "guild-1",
+        selectedVoiceChannelId: "voice-1",
+        connected: true,
+        paused: false,
+        volume: 80,
+        currentPositionMs: 0,
+        updatedAt: "2026-04-07T00:00:00.000Z",
+        current: null,
+        queue: [],
+      }),
+    ).not.toThrow();
+
+    expect(store.loadSnapshot("guild-1")?.guildId).toBe("guild-1");
+  });
+
   it("round-trips player and queue snapshots", () => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-bot-"));
     const dbPath = path.join(tempDir, "player.db");

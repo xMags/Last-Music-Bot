@@ -1,51 +1,44 @@
-const POLL_INTERVAL_MS = 2000;
-
-// ── Auth ───────────────────────────────────────────────────────────────
-function clearLegacySessionStorage() {
-  localStorage.removeItem("lm_token");
-  localStorage.removeItem("lm_user");
-}
-
-function handleUnauthorized() {
-  clearLegacySessionStorage();
-  window.location.reload();
-}
-
-async function logout() {
-  try {
-    await fetch("/api/auth/logout", {
-      method: "POST",
-      credentials: "same-origin",
-    });
-  } catch {
-    // Best-effort logout; the refresh below still clears the session UI.
-  }
-
-  clearLegacySessionStorage();
-  window.location.reload();
-}
-
-// ── State ──────────────────────────────────────────────────────────────
-const state = {
-  voiceChannels: [],
-  selectedVoiceChannelId: "",
-  selectedServerId: "",
-  viewerVoiceChannelId: "",
-  searchResults: [],
-  playing: false,
-  paused: false,
-  currentView: "home",
-  user: null,
-  likedTracks: [],
-  likedTrackIds: new Map(),
-  likedLoaded: false,
-  playlists: [],
-  playlistsLoaded: false,
-  playlistPickerTrack: null,
-};
+import {
+  clearLegacySessionStorage,
+  consumeAuthCallbackResult,
+  clearSpotifyImportDraft,
+  consumeSpotifyCallbackResult,
+  handleUnauthorized,
+  loadSpotifyImportDraft,
+  logout,
+  saveSpotifyImportDraft,
+} from "./app/auth.js";
+import { createApiClient } from "./app/api.js";
+import { chunkTracksForQueueSelection, mergeQueueBatchResults } from "./app/queueSelection.js";
+import {
+  POLL_INTERVAL_MS,
+  buildDiscordAvatarUrl,
+  createEmptyState,
+  formatDuration,
+  getInitials,
+  getArtworkUrl,
+  getTrackKey,
+  normalizeTrack,
+  resolveDiscordAvatarUrl,
+  state,
+  timeAgo,
+  trackToLibraryPayload,
+} from "./app/shared.js";
+import { createPlaylistsDomain } from "./app/playlists.js";
 
 // ── Boot decision: show login or app ──────────────────────────────────
-async function checkAuth() {
+function setLoginStatus(message = "", isError = false) {
+  const statusElement = document.getElementById("loginStatus");
+  if (!statusElement) {
+    return;
+  }
+
+  statusElement.textContent = message;
+  statusElement.classList.toggle("hidden", !message);
+  statusElement.classList.toggle("error", Boolean(message) && isError);
+}
+
+async function checkAuth(authCallbackResult = null) {
   try {
     const res = await fetch("/api/auth/me", {
       credentials: "same-origin",
@@ -53,27 +46,25 @@ async function checkAuth() {
     const data = await res.json();
     if (!data.authenticated) {
       clearLegacySessionStorage();
+      setLoginStatus(authCallbackResult?.message ?? "", Boolean(authCallbackResult?.isError));
       document.getElementById("loginOverlay").classList.remove("hidden");
       document.getElementById("appLayout").classList.add("hidden");
       return false;
     }
     state.user = data.user;
   } catch {
+    setLoginStatus(authCallbackResult?.message ?? "", Boolean(authCallbackResult?.isError));
     document.getElementById("loginOverlay").classList.remove("hidden");
     document.getElementById("appLayout").classList.add("hidden");
     return false;
   }
 
   clearLegacySessionStorage();
+  setLoginStatus("");
   document.getElementById("loginOverlay").classList.add("hidden");
   document.getElementById("appLayout").classList.remove("hidden");
 
-  // Set user avatar
-  const avatarUrl = state.user.avatar
-    ? `https://cdn.discordapp.com/avatars/${state.user.userId}/${state.user.avatar}.png?size=64`
-    : `https://ui-avatars.com/api/?name=${encodeURIComponent(state.user.username)}&background=43d9bd&color=121212`;
-
-  document.getElementById("userAvatar").src = avatarUrl;
+  renderUserAvatar(state.user);
   document.getElementById("dropdownUsername").textContent = state.user.username;
 
   return true;
@@ -88,6 +79,14 @@ const elements = {
   toggleConnectionButton: document.getElementById("toggleConnectionButton"),
   currentMeta: document.getElementById("currentMeta"),
   currentTitle: document.getElementById("currentTitle"),
+  clearQueueButton: document.getElementById("clearQueueButton"),
+  createPlaylistCancel: document.getElementById("createPlaylistCancel"),
+  createPlaylistClose: document.getElementById("createPlaylistClose"),
+  createPlaylistForm: document.getElementById("createPlaylistForm"),
+  createPlaylistInput: document.getElementById("createPlaylistInput"),
+  createPlaylistOverlay: document.getElementById("createPlaylistOverlay"),
+  createPlaylistStatus: document.getElementById("createPlaylistStatus"),
+  createPlaylistSubmit: document.getElementById("createPlaylistSubmit"),
   errorBanner: document.getElementById("errorBanner"),
   lavalinkDetail: document.getElementById("lavalinkDetail"),
   lavalinkStatus: document.getElementById("lavalinkStatus"),
@@ -103,6 +102,7 @@ const elements = {
   playlistPickerStatus: document.getElementById("playlistPickerStatus"),
   playlistPickerTitle: document.getElementById("playlistPickerTitle"),
   playlistPickerTrackMeta: document.getElementById("playlistPickerTrackMeta"),
+  playlistImportNotice: document.getElementById("playlistImportNotice"),
   mobileQueueToggle: document.getElementById("mobileQueueToggle"),
   queueOverlay: document.getElementById("queueOverlay"),
   rightSidebar: document.getElementById("rightSidebar"),
@@ -118,12 +118,24 @@ const elements = {
   searchResults: document.getElementById("searchResults"),
   searchResultsSection: document.getElementById("searchResultsSection"),
   serverSelect: document.getElementById("serverSelect"),
+  spotifyAccountMessage: document.getElementById("spotifyAccountMessage"),
+  spotifyConnectButton: document.getElementById("spotifyConnectBtn"),
+  spotifyDisconnectButton: document.getElementById("spotifyDisconnectBtn"),
   skipButton: document.getElementById("skipButton"),
   stopButton: document.getElementById("stopButton"),
   thumb: document.querySelector(".squgl-player-container .thumb"),
   timeCurrent: document.querySelector(".time-current"),
   timeTotal: document.getElementById("totalTime"),
+  spotifyImportCancel: document.getElementById("spotifyImportCancel"),
+  spotifyImportClose: document.getElementById("spotifyImportClose"),
+  spotifyImportForm: document.getElementById("spotifyImportForm"),
+  spotifyImportInput: document.getElementById("spotifyImportUrl"),
+  spotifyImportOverlay: document.getElementById("spotifyImportOverlay"),
+  spotifyImportOpenButton: document.getElementById("importSpotifyPlaylistBtn"),
+  spotifyImportStatus: document.getElementById("spotifyImportStatus"),
+  spotifyImportSubmit: document.getElementById("spotifyImportSubmit"),
   trackRowTemplate: document.getElementById("trackRowTemplate"),
+  userAvatar: document.getElementById("userAvatar"),
   voiceChannelSelect: document.getElementById("voiceChannelSelect"),
   voiceDetail: document.getElementById("voiceDetail"),
   voiceStatus: document.getElementById("voiceStatus"),
@@ -134,34 +146,78 @@ let playerBarResizeRaf = 0;
 let responsiveLayoutReady = false;
 
 // ── Helpers ────────────────────────────────────────────────────────────
-function formatDuration(durationMs) {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
-    return "Live";
-  }
-  const totalSeconds = Math.floor(durationMs / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-  }
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
-function timeAgo(dateStr) {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const minutes = Math.floor(diff / 60000);
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
 function setFeedback(message = "", isError = false) {
   elements.searchFeedback.textContent = message;
   elements.searchFeedback.style.color = isError ? "var(--danger)" : "var(--muted)";
+}
+
+function createMusicNotePlaceholder(className, size = 24) {
+  const placeholder = document.createElement("div");
+  placeholder.className = className;
+  placeholder.style.display = "grid";
+  placeholder.style.placeItems = "center";
+  placeholder.innerHTML = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:${size}px;height:${size}px;color:rgba(255,255,255,0.2)">
+      <path d="M9 18V5l12-2v13"></path>
+      <circle cx="6" cy="18" r="3"></circle>
+      <circle cx="18" cy="16" r="3"></circle>
+    </svg>
+  `;
+  return placeholder;
+}
+
+function createArtworkImage(url, className, loading = "lazy", useCrossOrigin = true) {
+  const image = document.createElement("img");
+  image.className = className;
+  image.src = url;
+  image.alt = "";
+  image.loading = loading;
+  image.referrerPolicy = "no-referrer";
+  if (useCrossOrigin) {
+    image.crossOrigin = "anonymous";
+  }
+  return image;
+}
+
+function createDiscordAvatarImage(url, className, loading = "lazy") {
+  const image = document.createElement("img");
+  image.className = className;
+  image.src = url;
+  image.alt = "";
+  image.loading = loading;
+  image.decoding = "async";
+  return image;
+}
+
+function createInitialsAvatar(label, className, title = "") {
+  const avatar = document.createElement("div");
+  avatar.className = className;
+  avatar.textContent = getInitials(label);
+  if (title) {
+    avatar.title = title;
+  }
+  avatar.setAttribute("aria-hidden", "true");
+  return avatar;
+}
+
+function renderUserAvatar(user) {
+  if (!elements.userAvatar) {
+    return;
+  }
+
+  elements.userAvatar.replaceChildren();
+  const avatarUrl = buildDiscordAvatarUrl(user);
+  if (avatarUrl) {
+    const avatarImage = createDiscordAvatarImage(avatarUrl, "avatar avatar-image", "eager");
+    avatarImage.alt = `${user.username} avatar`;
+    avatarImage.addEventListener("error", () => {
+      elements.userAvatar.replaceChildren(createInitialsAvatar(user?.username || "Last Music", "avatar avatar-initials"));
+    }, { once: true });
+    elements.userAvatar.append(avatarImage);
+    return;
+  }
+
+  elements.userAvatar.append(createInitialsAvatar(user?.username || "Last Music", "avatar avatar-initials"));
 }
 
 function syncPlayerBarHeight() {
@@ -210,53 +266,6 @@ function setErrorBanner(message) {
   }
   elements.errorBanner.textContent = message;
   elements.errorBanner.classList.remove("hidden");
-}
-
-function getArtworkUrl(track) {
-  if (track.artworkUrl) return track.artworkUrl;
-  if (track.sourceName === "youtube" && track.identifier) {
-    return `https://img.youtube.com/vi/${track.identifier}/mqdefault.jpg`;
-  }
-  return null;
-}
-
-function getTrackKey(track) {
-  return track.identifier || track.encodedTrack || "";
-}
-
-function normalizeTrack(track) {
-  return {
-    encodedTrack: track.encodedTrack,
-    identifier: getTrackKey(track),
-    title: track.title,
-    author: track.author,
-    durationMs: track.durationMs,
-    uri: track.uri ?? null,
-    artworkUrl: track.artworkUrl ?? null,
-    sourceName: track.sourceName ?? null,
-    isStream: Boolean(track.isStream),
-    queueSource: track.queueSource ?? null,
-    autoplaySeedTrackId: track.autoplaySeedTrackId ?? null,
-    recommendationReasons: Array.isArray(track.recommendationReasons) ? [...track.recommendationReasons] : [],
-  };
-}
-
-function trackToLibraryPayload(track) {
-  const normalized = normalizeTrack(track);
-  return {
-    encodedTrack: normalized.encodedTrack,
-    identifier: normalized.identifier,
-    title: normalized.title,
-    author: normalized.author,
-    durationMs: normalized.durationMs,
-    uri: normalized.uri,
-    artworkUrl: normalized.artworkUrl,
-    sourceName: normalized.sourceName,
-    isStream: normalized.isStream,
-    queueSource: normalized.queueSource,
-    autoplaySeedTrackId: normalized.autoplaySeedTrackId,
-    recommendationReasons: normalized.recommendationReasons,
-  };
 }
 
 function setLikedTracks(items) {
@@ -321,8 +330,7 @@ function renderLikedTracks() {
   likedSelection.reset();
 
   if (!state.likedTracks.length) {
-    likedList.innerHTML =
-      '<div class="empty-state" style="grid-column: 1 / -1;">No liked tracks yet. Like songs from search results!</div>';
+    likedList.append(createEmptyState("No liked tracks yet. Like songs from search results!", "grid-column: 1 / -1;"));
     return;
   }
 
@@ -362,161 +370,11 @@ async function ensureLikedLibraryLoaded(force = false) {
   return state.likedTracks;
 }
 
-async function ensurePlaylistsLoaded(force = false) {
-  if (state.playlistsLoaded && !force) {
-    return state.playlists;
-  }
-
-  const data = await fetchJson("/api/playlists");
-  if (!data) {
-    return state.playlists;
-  }
-
-  state.playlists = data.playlists;
-  state.playlistsLoaded = true;
-  return state.playlists;
-}
-
-function setPlaylistPickerStatus(message = "", isError = false) {
-  elements.playlistPickerStatus.textContent = message;
-  elements.playlistPickerStatus.classList.toggle("error", isError);
-}
-
-function setPlaylistPickerBusy(isBusy) {
-  elements.playlistPickerCreateButton.disabled = isBusy;
-  elements.playlistPickerCreateInput.disabled = isBusy;
-  elements.playlistPickerList
-    .querySelectorAll(".playlist-picker-item")
-    .forEach((button) => {
-      button.disabled = isBusy;
-    });
-}
-
-function renderPlaylistPickerList() {
-  elements.playlistPickerList.replaceChildren();
-
-  if (!state.playlists.length) {
-    elements.playlistPickerEmpty.classList.remove("hidden");
-    return;
-  }
-
-  elements.playlistPickerEmpty.classList.add("hidden");
-
-  state.playlists.forEach((playlist) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "playlist-picker-item";
-    button.dataset.playlistId = String(playlist.id);
-    button.innerHTML = `
-      <span class="playlist-picker-item-name">${playlist.name}</span>
-      <span class="playlist-picker-item-meta">Created ${timeAgo(playlist.created_at)}</span>
-    `;
-    elements.playlistPickerList.append(button);
-  });
-}
-
-function closePlaylistPicker() {
-  state.playlistPickerTrack = null;
-  elements.playlistPickerOverlay.classList.add("hidden");
-  elements.playlistPickerCreateForm.reset();
-  setPlaylistPickerBusy(false);
-  setPlaylistPickerStatus("");
-}
-
-function openPlaylistPicker(track) {
-  state.playlistPickerTrack = normalizeTrack(track);
-  elements.playlistPickerTitle.textContent = "Add to playlist";
-  elements.playlistPickerTrackMeta.textContent = `${track.title} • ${track.author}`;
-  elements.playlistPickerCreateForm.reset();
-  renderPlaylistPickerList();
-  setPlaylistPickerStatus("");
-  setPlaylistPickerBusy(false);
-  elements.playlistPickerOverlay.classList.remove("hidden");
-
-  const firstPlaylistButton = elements.playlistPickerList.querySelector(".playlist-picker-item");
-  if (firstPlaylistButton) {
-    firstPlaylistButton.focus();
-  } else {
-    elements.playlistPickerCreateInput.focus();
-  }
-}
-
-async function createPlaylist(name) {
-  const trimmedName = name.trim();
-  if (!trimmedName) {
-    throw new Error("Enter a playlist name first.");
-  }
-
-  const created = await postJson("/api/playlists", { name: trimmedName });
-  state.playlistsLoaded = false;
-  const playlists = await ensurePlaylistsLoaded(true);
-  return playlists.find((playlist) => playlist.id === created.id) ?? {
-    id: created.id,
-    name: trimmedName,
-    created_at: new Date().toISOString(),
-  };
-}
-
-async function addTrackToPlaylist(playlist) {
-  if (!state.playlistPickerTrack) {
-    return;
-  }
-
-  await postJson(`/api/playlists/${playlist.id}/tracks`, trackToLibraryPayload(state.playlistPickerTrack));
-  closePlaylistPicker();
-
-  if (state.currentView === "playlists") {
-    if (currentPlaylistId === playlist.id) {
-      await openPlaylistDetail(playlist.id, playlist.name);
-    } else {
-      await loadPlaylistsView();
-    }
-  }
-}
-
-// ── Fetch wrappers (with auth) ─────────────────────────────────────────
-async function fetchJson(url) {
-  const response = await fetch(url, {
-    credentials: "same-origin",
-  });
-  if (response.status === 401) {
-    handleUnauthorized();
-    throw new Error("Unauthorized");
-  }
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "Request failed");
-  return payload;
-}
-
-async function postJson(url, body = {}) {
-  const response = await fetch(url, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (response.status === 401) {
-    handleUnauthorized();
-    throw new Error("Unauthorized");
-  }
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "Request failed");
-  return payload;
-}
-
-async function deleteJson(url) {
-  const response = await fetch(url, {
-    method: "DELETE",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-  });
-  if (response.status === 401) {
-    handleUnauthorized();
-    throw new Error("Unauthorized");
-  }
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "Request failed");
-  return payload;
+function setPlaylistImportNotice(message = "", isError = false) {
+  elements.playlistImportNotice.textContent = message;
+  elements.playlistImportNotice.classList.toggle("hidden", !message);
+  elements.playlistImportNotice.classList.toggle("error", Boolean(message) && isError);
+  elements.playlistImportNotice.classList.toggle("success", Boolean(message) && !isError);
 }
 
 function getSelectedGuildId() {
@@ -527,26 +385,17 @@ function getSelectedGuildId() {
   return state.selectedServerId;
 }
 
-function buildGuildScopedUrl(url, guildId = getSelectedGuildId()) {
-  if (!guildId) {
-    return url;
-  }
-
-  const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}guildId=${encodeURIComponent(guildId)}`;
-}
-
-async function fetchGuildJson(url, guildId) {
-  return fetchJson(buildGuildScopedUrl(url, guildId));
-}
-
-async function postGuildJson(url, body = {}, guildId) {
-  return postJson(buildGuildScopedUrl(url, guildId), body);
-}
-
-async function deleteGuildJson(url, guildId) {
-  return deleteJson(buildGuildScopedUrl(url, guildId));
-}
+const {
+  fetchJson,
+  postJson,
+  deleteJson,
+  fetchGuildJson,
+  postGuildJson,
+  deleteGuildJson,
+} = createApiClient({
+  handleUnauthorized,
+  getSelectedGuildId,
+});
 
 async function toggleTrackLike(track) {
   const key = getTrackKey(track);
@@ -602,11 +451,11 @@ function buildTrackRow(track, actionHandler) {
 
   const artworkUrl = getArtworkUrl(track);
   if (artworkUrl) {
-    artContainer.style.backgroundImage = `url('${artworkUrl}')`;
-    artContainer.style.backgroundSize = "cover";
-    artContainer.style.backgroundPosition = "center";
     const svgIcon = artContainer.querySelector(":scope > svg");
-    if (svgIcon) svgIcon.remove();
+    if (svgIcon) {
+      svgIcon.remove();
+    }
+    artContainer.prepend(createArtworkImage(artworkUrl, "track-card-art-image"));
   }
 
   const metaText = [track.author, formatDuration(track.durationMs)]
@@ -660,15 +509,8 @@ function getTimeGreeting() {
 function buildShelfCard(track, badge) {
   const card = document.createElement("div");
   card.className = "shelf-card";
-
-  const artworkUrl = getArtworkUrl(track);
-  const artHtml = artworkUrl
-    ? `<img src="${artworkUrl}" alt="" loading="lazy" />`
-    : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:32px;height:32px"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
-
   card.innerHTML = `
     <div class="shelf-card-art">
-      ${artHtml}
       <div class="shelf-play-overlay">
         <button type="button" class="shelf-play-btn" title="Add to queue">
           <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
@@ -676,11 +518,33 @@ function buildShelfCard(track, badge) {
       </div>
     </div>
     <div class="shelf-card-info">
-      <span class="shelf-card-title" title="${track.title}">${track.title}</span>
-      <span class="shelf-card-meta" title="${track.author}">${track.author}</span>
-      ${badge ? `<span class="shelf-card-badge">${badge}</span>` : ""}
+      <span class="shelf-card-title"></span>
+      <span class="shelf-card-meta"></span>
     </div>
   `;
+
+  const artworkContainer = card.querySelector(".shelf-card-art");
+  const artworkUrl = getArtworkUrl(track);
+  if (artworkUrl) {
+    artworkContainer.prepend(createArtworkImage(artworkUrl, ""));
+  } else {
+    artworkContainer.prepend(createMusicNotePlaceholder("", 32));
+  }
+
+  const title = card.querySelector(".shelf-card-title");
+  title.textContent = track.title;
+  title.title = track.title;
+
+  const meta = card.querySelector(".shelf-card-meta");
+  meta.textContent = track.author;
+  meta.title = track.author;
+
+  if (badge) {
+    const badgeElement = document.createElement("span");
+    badgeElement.className = "shelf-card-badge";
+    badgeElement.textContent = badge;
+    card.querySelector(".shelf-card-info").append(badgeElement);
+  }
 
   // Click play button → append to queue
   const playBtn = card.querySelector(".shelf-play-btn");
@@ -815,8 +679,7 @@ async function quickShufflePlay() {
 function renderSearchResults(results) {
   elements.searchResults.replaceChildren();
   if (!results.length) {
-    elements.searchResults.innerHTML =
-      '<div class="empty-state" style="grid-column: 1 / -1;">No tracks found yet. Run a search above.</div>';
+    elements.searchResults.append(createEmptyState("No tracks found yet. Run a search above.", "grid-column: 1 / -1;"));
     return;
   }
   for (const track of results) {
@@ -832,8 +695,10 @@ function renderSearchResults(results) {
 function renderQueue(queue) {
   elements.queueList.replaceChildren();
   if (!queue.length) {
-    elements.queueList.innerHTML =
-      '<li class="empty-state">Queue is empty. Add a track from search.</li>';
+    const emptyState = document.createElement("li");
+    emptyState.className = "empty-state";
+    emptyState.textContent = "Queue is empty. Add a track from search.";
+    elements.queueList.append(emptyState);
     return;
   }
   queue.forEach((track, index) => {
@@ -844,34 +709,95 @@ function renderQueue(queue) {
       : "";
     const avatarHash = track.requestedByAvatar
       || (state.user && track.requestedByUserId === state.user.userId ? state.user.avatar : null);
-    const requesterAvatar = track.requestedByUserId && avatarHash
-      ? `https://cdn.discordapp.com/avatars/${track.requestedByUserId}/${avatarHash}.png?size=32`
-      : null;
+    const requesterAvatar = resolveDiscordAvatarUrl(track.requestedByUserId ?? null, avatarHash, 32);
     const item = document.createElement("li");
     item.className = "queue-row";
     item.innerHTML = `
-      <div class="queue-index">${index + 1}</div>
-      ${artworkUrl ? `<img src="${artworkUrl}" class="queue-art" alt="" />` : `<div class="queue-art-placeholder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width: 20px; height: 20px; color: rgba(255,255,255,0.2);"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
+      <div class="queue-index"></div>
       <div class="queue-track-info">
         <div class="queue-title-row">
-          <strong class="queue-track-title truncate" title="${track.title}">${track.title}</strong>
-          ${isAutoplay ? '<span class="queue-source-pill">Autoplay</span>' : ""}
+          <strong class="queue-track-title truncate"></strong>
         </div>
-        <span class="queue-track-meta truncate" title="${track.author}">${track.author} • ${formatDuration(track.durationMs)}${isAutoplay ? autoplayReasons : ""}</span>
+        <span class="queue-track-meta truncate"></span>
       </div>
-      ${requesterAvatar ? `<img src="${requesterAvatar}" class="queue-requester" alt="${track.requestedByUsername || ''}" title="Added by ${track.requestedByUsername || 'Unknown'}" />` : `<div></div>`}
+      <div class="queue-requester-slot"></div>
       <div class="queue-actions">
-        <button class="queue-btn move-up-btn" data-index="${index}" title="${isAutoplay ? "Autoplay tracks reorder automatically" : "Move Up"}" ${isAutoplay ? "disabled" : ""}>
+        <button class="queue-btn move-up-btn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="18 15 12 9 6 15"></polyline></svg>
         </button>
-        <button class="queue-btn move-down-btn" data-index="${index}" title="${isAutoplay ? "Autoplay tracks reorder automatically" : "Move Down"}" ${isAutoplay ? "disabled" : ""}>
+        <button class="queue-btn move-down-btn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
         </button>
-        <button class="queue-btn delete-btn" data-index="${index}" title="Remove">
+        <button class="queue-btn delete-btn" title="Remove">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
         </button>
       </div>
     `;
+
+    item.querySelector(".queue-index").textContent = String(index + 1);
+
+    const requesterSlot = item.querySelector(".queue-requester-slot");
+    if (artworkUrl) {
+      item.insertBefore(createArtworkImage(artworkUrl, "queue-art"), item.querySelector(".queue-track-info"));
+    } else {
+      item.insertBefore(createMusicNotePlaceholder("queue-art-placeholder", 20), item.querySelector(".queue-track-info"));
+    }
+
+    const title = item.querySelector(".queue-track-title");
+    title.textContent = track.title;
+    title.title = track.title;
+
+    if (isAutoplay) {
+      const autoplayPill = document.createElement("span");
+      autoplayPill.className = "queue-source-pill";
+      autoplayPill.textContent = "Autoplay";
+      item.querySelector(".queue-title-row").append(autoplayPill);
+    }
+
+    const meta = item.querySelector(".queue-track-meta");
+    meta.textContent = `${track.author} • ${formatDuration(track.durationMs)}${isAutoplay ? autoplayReasons : ""}`;
+    meta.title = track.author;
+
+    if (requesterAvatar) {
+      const requesterImage = createDiscordAvatarImage(requesterAvatar, "queue-requester", "lazy");
+      requesterImage.alt = track.requestedByUsername || "";
+      requesterImage.title = `Added by ${track.requestedByUsername || "Unknown"}`;
+      requesterImage.addEventListener("error", () => {
+        if (track.requestedByUsername) {
+          requesterImage.replaceWith(
+            createInitialsAvatar(
+              track.requestedByUsername,
+              "queue-requester queue-requester-initials",
+              `Added by ${track.requestedByUsername}`,
+            ),
+          );
+          return;
+        }
+
+        requesterImage.remove();
+      }, { once: true });
+      requesterSlot.replaceWith(requesterImage);
+    } else if (track.requestedByUsername) {
+      requesterSlot.replaceWith(
+        createInitialsAvatar(
+          track.requestedByUsername,
+          "queue-requester queue-requester-initials",
+          `Added by ${track.requestedByUsername}`,
+        ),
+      );
+    }
+
+    const moveUpButton = item.querySelector(".move-up-btn");
+    moveUpButton.dataset.index = String(index);
+    moveUpButton.title = isAutoplay ? "Autoplay tracks reorder automatically" : "Move Up";
+    moveUpButton.disabled = isAutoplay;
+
+    const moveDownButton = item.querySelector(".move-down-btn");
+    moveDownButton.dataset.index = String(index);
+    moveDownButton.title = isAutoplay ? "Autoplay tracks reorder automatically" : "Move Down";
+    moveDownButton.disabled = isAutoplay;
+
+    item.querySelector(".delete-btn").dataset.index = String(index);
     elements.queueList.append(item);
   });
 }
@@ -1011,24 +937,21 @@ function renderState(payload) {
     
     if (elements.progressWave && elements.thumb) {
       if (payload.current.durationMs > 0) {
-        const percentage = Math.min((payload.currentPositionMs / payload.current.durationMs) * 100, 100);
+        const percentage = Math.min(Math.max((payload.currentPositionMs / payload.current.durationMs) * 100, 0), 100);
         elements.progressWave.style.width = `${percentage}%`;
-        elements.thumb.style.left = `calc(${percentage}% - 6px)`;
+        elements.thumb.style.left = `${percentage}%`;
       } else {
         elements.progressWave.style.width = "100%";
-        elements.thumb.style.left = `calc(100% - 6px)`;
+        elements.thumb.style.left = "100%";
       }
     }
     
     const artworkUrl = getArtworkUrl(payload.current);
     if (elements.albumArt) {
+      elements.albumArt.replaceChildren();
       if (artworkUrl) {
-        elements.albumArt.style.backgroundImage = `url('${artworkUrl}')`;
-        elements.albumArt.style.backgroundSize = "cover";
-        elements.albumArt.style.backgroundPosition = "center";
-        elements.albumArt.textContent = "";
+        elements.albumArt.append(createArtworkImage(artworkUrl, "album-art-image"));
       } else {
-        elements.albumArt.style.backgroundImage = "none";
         elements.albumArt.textContent = payload.current.title.split(" ").slice(0, 2).map(p => p[0]).join("").toUpperCase();
       }
     }
@@ -1039,10 +962,10 @@ function renderState(payload) {
     if (elements.timeCurrent) elements.timeCurrent.textContent = "0:00";
     if (elements.progressWave && elements.thumb) {
       elements.progressWave.style.width = "0%";
-      elements.thumb.style.left = "-6px";
+      elements.thumb.style.left = "0%";
     }
     if (elements.albumArt) {
-      elements.albumArt.style.backgroundImage = "none";
+      elements.albumArt.replaceChildren();
       elements.albumArt.textContent = "LM";
     }
   }
@@ -1095,6 +1018,9 @@ function renderState(payload) {
   if (elements.stopButton) {
     elements.stopButton.disabled = !payload.connected || (!payload.current && !(payload.queue || []).length);
   }
+  if (elements.clearQueueButton) {
+    elements.clearQueueButton.disabled = !(payload.queue || []).length;
+  }
   
   state.connected = payload.connected;
   state.paused = payload.paused;
@@ -1110,6 +1036,9 @@ function renderState(payload) {
 
   elements.skipButton.disabled = !payload.connected || !payload.current;
   elements.stopButton.disabled = !payload.connected || (!payload.current && !payload.queue.length);
+  if (elements.clearQueueButton) {
+    elements.clearQueueButton.disabled = !payload.queue.length;
+  }
 }
 
 // ── Liked Music View ───────────────────────────────────────────────────
@@ -1118,8 +1047,8 @@ async function loadLikedView() {
     await ensureLikedLibraryLoaded();
     renderLikedTracks();
   } catch (err) {
-    document.getElementById("likedList").innerHTML =
-      '<div class="empty-state" style="grid-column: 1 / -1;">Failed to load liked tracks.</div>';
+    const likedList = document.getElementById("likedList");
+    likedList.replaceChildren(createEmptyState("Failed to load liked tracks.", "grid-column: 1 / -1;"));
   }
 }
 
@@ -1134,7 +1063,7 @@ async function loadHistoryView() {
     const tracks = data.tracks;
 
     if (!tracks.length) {
-      historyList.innerHTML = '<div class="empty-state">No listening history yet. Start playing some music!</div>';
+      historyList.append(createEmptyState("No listening history yet. Start playing some music!"));
       return;
     }
 
@@ -1144,16 +1073,15 @@ async function loadHistoryView() {
       const row = document.createElement("li");
       row.className = "history-row";
       row.innerHTML = `
-        <input type="checkbox" class="track-select-checkbox" data-encoded-track="${item.track.encodedTrack}" />
-        <span class="history-index">${index + 1}</span>
-        ${artworkUrl ? `<img src="${artworkUrl}" class="history-art" />` : `<div class="history-art" style="display: grid; place-items: center;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width: 24px; height: 24px; color: rgba(255,255,255,0.2);"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
+        <input type="checkbox" class="track-select-checkbox" />
+        <span class="history-index"></span>
         <div class="history-info">
-          <span class="history-title">${item.track.title}</span>
-          <span class="history-meta">${item.track.author} • ${formatDuration(item.track.durationMs)}</span>
+          <span class="history-title"></span>
+          <span class="history-meta"></span>
         </div>
-        <span class="history-time">${timeAgo(item.playedAt)}</span>
+        <span class="history-time"></span>
         <div class="history-actions">
-          <button class="history-btn like-action-btn ${state.likedTrackIds.has(trackKey) ? "liked" : ""}" title="${state.likedTrackIds.has(trackKey) ? "Unlike" : "Like"}">
+          <button class="history-btn like-action-btn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
           </button>
           <button class="history-btn queue-history-btn" title="Add to queue">
@@ -1163,13 +1091,29 @@ async function loadHistoryView() {
       `;
 
       const checkbox = row.querySelector(".track-select-checkbox");
+      checkbox.dataset.encodedTrack = item.track.encodedTrack;
+      row.querySelector(".history-index").textContent = String(index + 1);
+
+      if (artworkUrl) {
+        row.insertBefore(createArtworkImage(artworkUrl, "history-art"), row.querySelector(".history-info"));
+      } else {
+        row.insertBefore(createMusicNotePlaceholder("history-art", 24), row.querySelector(".history-info"));
+      }
+
+      row.querySelector(".history-title").textContent = item.track.title;
+      row.querySelector(".history-meta").textContent = `${item.track.author} • ${formatDuration(item.track.durationMs)}`;
+      row.querySelector(".history-time").textContent = timeAgo(item.playedAt);
+
+      const likeButton = row.querySelector(".like-action-btn");
+      likeButton.classList.toggle("liked", state.likedTrackIds.has(trackKey));
+      likeButton.title = state.likedTrackIds.has(trackKey) ? "Unlike" : "Like";
+
       checkbox.addEventListener("change", () => {
         row.classList.toggle("selected", checkbox.checked);
         historySelection.update();
       });
       checkbox.addEventListener("click", (e) => e.stopPropagation());
 
-      const likeButton = row.querySelector(".like-action-btn");
       if (likeButton && trackKey) {
         likeButton.dataset.trackKey = trackKey;
         likeButton.addEventListener("click", async () => {
@@ -1193,155 +1137,7 @@ async function loadHistoryView() {
       historyList.append(row);
     });
   } catch (err) {
-    historyList.innerHTML = '<div class="empty-state">Failed to load history.</div>';
-  }
-}
-
-// ── Playlists View ─────────────────────────────────────────────────────
-let currentPlaylistId = null;
-
-async function loadPlaylistsView() {
-  const playlistGrid = document.getElementById("playlistGrid");
-  const playlistDetail = document.getElementById("playlistDetail");
-  playlistGrid.replaceChildren();
-  playlistDetail.classList.add("hidden");
-  playlistGrid.style.display = "";
-
-  try {
-    const playlists = await ensurePlaylistsLoaded(true);
-
-    if (!playlists.length) {
-      playlistGrid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;">No playlists yet. Create one to get started!</div>';
-      return;
-    }
-
-    for (const playlist of playlists) {
-      const card = document.createElement("div");
-      card.className = "playlist-card";
-      card.innerHTML = `
-        <span class="playlist-card-name">${playlist.name}</span>
-        <span class="playlist-card-meta">Created ${timeAgo(playlist.created_at)}</span>
-        <div class="playlist-card-actions">
-          <button class="playlist-delete-btn" title="Delete playlist">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-          </button>
-        </div>
-      `;
-
-      card.addEventListener("click", (e) => {
-        if (e.target.closest(".playlist-delete-btn")) return;
-        openPlaylistDetail(playlist.id, playlist.name);
-      });
-
-      card.querySelector(".playlist-delete-btn").addEventListener("click", async (e) => {
-        e.stopPropagation();
-        if (!confirm(`Delete playlist "${playlist.name}"?`)) return;
-        try {
-          await deleteJson(`/api/playlists/${playlist.id}`);
-          state.playlistsLoaded = false;
-          loadPlaylistsView();
-        } catch (err) {
-          setErrorBanner("Failed to delete playlist.");
-        }
-      });
-
-      playlistGrid.append(card);
-    }
-  } catch (err) {
-    playlistGrid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;">Failed to load playlists.</div>';
-  }
-}
-
-async function openPlaylistDetail(playlistId, name) {
-  const playlistGrid = document.getElementById("playlistGrid");
-  const playlistDetail = document.getElementById("playlistDetail");
-  const trackList = document.getElementById("playlistDetailTracks");
-  const nameEl = document.getElementById("playlistDetailName");
-
-  currentPlaylistId = playlistId;
-  playlistGrid.style.display = "none";
-  playlistDetail.classList.remove("hidden");
-  nameEl.textContent = name;
-  trackList.replaceChildren();
-  playlistSelection.reset();
-
-  try {
-    const data = await fetchJson(`/api/playlists/${playlistId}/tracks`);
-    const tracks = data.tracks;
-
-    if (!tracks.length) {
-      trackList.innerHTML = '<div class="empty-state">This playlist is empty.</div>';
-      return;
-    }
-
-    tracks.forEach((item, index) => {
-      const artworkUrl = getArtworkUrl(item.track);
-      const trackKey = getTrackKey(item.track);
-      const row = document.createElement("li");
-      row.className = "history-row";
-      row.innerHTML = `
-        <input type="checkbox" class="track-select-checkbox" data-encoded-track="${item.track.encodedTrack}" />
-        <span class="history-index">${index + 1}</span>
-        ${artworkUrl ? `<img src="${artworkUrl}" class="history-art" />` : `<div class="history-art" style="display: grid; place-items: center;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width: 24px; height: 24px; color: rgba(255,255,255,0.2);"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
-        <div class="history-info">
-          <span class="history-title">${item.track.title}</span>
-          <span class="history-meta">${item.track.author} • ${formatDuration(item.track.durationMs)}</span>
-        </div>
-        <span class="history-time">${timeAgo(item.addedAt)}</span>
-        <div class="history-actions">
-          <button class="history-btn like-action-btn ${state.likedTrackIds.has(trackKey) ? "liked" : ""}" title="${state.likedTrackIds.has(trackKey) ? "Unlike" : "Like"}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-          </button>
-          <button class="history-btn queue-playlist-btn" title="Add to queue">
-            <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-          </button>
-          <button class="history-btn remove-playlist-item-btn" title="Remove from playlist" style="color: #ff5252;">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          </button>
-        </div>
-      `;
-
-      const checkbox = row.querySelector(".track-select-checkbox");
-      checkbox.addEventListener("change", () => {
-        row.classList.toggle("selected", checkbox.checked);
-        playlistSelection.update();
-      });
-      checkbox.addEventListener("click", (e) => e.stopPropagation());
-
-      const likeButton = row.querySelector(".like-action-btn");
-      if (likeButton && trackKey) {
-        likeButton.dataset.trackKey = trackKey;
-        likeButton.addEventListener("click", async () => {
-          try {
-            await toggleTrackLike(item.track);
-          } catch (err) {
-            setErrorBanner(err.message || "Failed to update liked tracks.");
-          }
-        });
-      }
-
-      row.querySelector(".queue-playlist-btn").addEventListener("click", async () => {
-        try {
-          await postGuildJson("/api/queue", { encodedTrack: item.track.encodedTrack });
-          await refreshState();
-        } catch (err) {
-          setErrorBanner("Failed to queue track.");
-        }
-      });
-
-      row.querySelector(".remove-playlist-item-btn").addEventListener("click", async () => {
-        try {
-          await deleteJson(`/api/playlists/${playlistId}/tracks/${item.id}`);
-          openPlaylistDetail(playlistId, name);
-        } catch (err) {
-          setErrorBanner("Failed to remove track from playlist.");
-        }
-      });
-
-      trackList.append(row);
-    });
-  } catch (err) {
-    trackList.innerHTML = '<div class="empty-state">Failed to load playlist tracks.</div>';
+    historyList.replaceChildren(createEmptyState("Failed to load history."));
   }
 }
 
@@ -1566,6 +1362,10 @@ class SelectionManager {
     this.playBtnEl.addEventListener("click", () => this.playSelected());
   }
 
+  getDefaultPlayButtonHtml() {
+    return '<svg viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Play Selected';
+  }
+
   getCheckboxes() {
     return document.querySelectorAll(`#${this.listId} .track-select-checkbox`);
   }
@@ -1597,28 +1397,115 @@ class SelectionManager {
 
   async playSelected() {
     const boxes = this.getCheckboxes();
-    const tracks = [...boxes].filter((cb) => cb.checked).map((cb) => cb.dataset.encodedTrack);
+    const tracks = [...boxes]
+      .filter((cb) => cb.checked)
+      .map((cb) => cb.dataset.encodedTrack)
+      .filter(Boolean);
     if (!tracks.length) return;
 
+    const trackChunks = chunkTracksForQueueSelection(tracks);
+    const batchResults = [];
+    let queuedTracks = 0;
+    let processedTracks = 0;
     this.playBtnEl.disabled = true;
-    this.playBtnEl.textContent = `Queueing ${tracks.length}...`;
+    this.playBtnEl.textContent = `Queueing 0 / ${tracks.length}...`;
+    let completionMessage = "";
     try {
-      for (const encodedTrack of tracks) {
-        await postGuildJson("/api/queue", { encodedTrack });
+      for (const chunk of trackChunks) {
+        const result = await postGuildJson("/api/queue/batch", { encodedTracks: chunk });
+        batchResults.push(result);
+        queuedTracks += Number.isFinite(result?.summary?.queuedTracks) ? result.summary.queuedTracks : 0;
+        processedTracks += chunk.length;
+        this.playBtnEl.textContent = `Queueing ${processedTracks} / ${tracks.length}...`;
       }
+
+      const summary = mergeQueueBatchResults(tracks.length, batchResults);
+
+      if (summary?.skippedTracks > 0) {
+        const skippedLabel = summary.skippedTracks === 1 ? "track was" : "tracks were";
+        const warningDetail = summary.warnings[0] ? ` ${summary.warnings[0]}` : "";
+        setErrorBanner(
+          `Queued ${summary.queuedTracks} of ${summary.requestedTracks} selected tracks. ${summary.skippedTracks} ${skippedLabel} skipped.${warningDetail}`,
+        );
+      } else {
+        setErrorBanner("");
+      }
+
       await refreshState();
       this.toggleAll(false);
+      if (summary?.nowPlayingFromSelection) {
+        completionMessage = `Playing 1 now, ${Math.max(0, summary.queuedTracks - 1)} up next`;
+      } else if (summary?.queuedTracks) {
+        completionMessage = `Queued ${summary.queuedTracks} tracks`;
+      }
     } catch (err) {
-      setErrorBanner("Failed to queue selected tracks.");
+      const message = err instanceof Error ? err.message : "Failed to queue selected tracks.";
+      if (queuedTracks > 0) {
+        setErrorBanner(`Queued ${queuedTracks} of ${tracks.length} selected tracks before queueing stopped. ${message}`);
+        await refreshState();
+        this.toggleAll(false);
+        completionMessage = `Queued ${queuedTracks} tracks`;
+      } else {
+        setErrorBanner(message);
+      }
+    } finally {
+      if (completionMessage) {
+        this.playBtnEl.textContent = completionMessage;
+        await new Promise((resolve) => setTimeout(resolve, 1400));
+      }
+      this.playBtnEl.innerHTML = this.getDefaultPlayButtonHtml();
+      this.update();
     }
-    this.playBtnEl.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Play Selected';
-    this.update();
   }
 }
 
 const likedSelection = new SelectionManager("likedList", "likedSelectAll", "likedSelectionCount", "likedPlaySelected");
 const historySelection = new SelectionManager("historyList", "historySelectAll", "historySelectionCount", "historyPlaySelected");
 const playlistSelection = new SelectionManager("playlistDetailTracks", "playlistSelectAll", "playlistSelectionCount", "playlistPlaySelected");
+
+const playlistsDomain = createPlaylistsDomain({
+  state,
+  elements,
+  api: {
+    fetchJson,
+    postJson,
+    deleteJson,
+    postGuildJson,
+  },
+  spotifyDraftStorage: {
+    load: loadSpotifyImportDraft,
+    save: saveSpotifyImportDraft,
+    clear: clearSpotifyImportDraft,
+  },
+  helpers: {
+    createEmptyState,
+    formatDuration,
+    getArtworkUrl,
+    getTrackKey,
+    normalizeTrack,
+    timeAgo,
+    trackToLibraryPayload,
+  },
+  callbacks: {
+    refreshState,
+    setErrorBanner,
+    setPlaylistImportNotice,
+    toggleTrackLike,
+  },
+  playlistSelection,
+});
+
+const {
+  ensurePlaylistsLoaded,
+  openPlaylistPicker,
+  renderSpotifyStatus,
+  refreshSpotifyStatus,
+  openSpotifyImportModal,
+  loadPlaylistsView,
+  openPlaylistDetail,
+  bindEvents: bindPlaylistDomainEvents,
+  shouldReopenImportAfterCallback,
+} = playlistsDomain;
 
 // ── Event Listeners ────────────────────────────────────────────────────
 // Sidebar navigation
@@ -1639,51 +1526,7 @@ document.addEventListener("click", () => {
 // Logout buttons
 document.getElementById("logoutBtn").addEventListener("click", logout);
 
-// Playlist picker
-elements.playlistPickerClose.addEventListener("click", closePlaylistPicker);
-elements.playlistPickerCancel.addEventListener("click", closePlaylistPicker);
-elements.playlistPickerOverlay.addEventListener("click", (e) => {
-  if (e.target === elements.playlistPickerOverlay) {
-    closePlaylistPicker();
-  }
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !elements.playlistPickerOverlay.classList.contains("hidden")) {
-    closePlaylistPicker();
-  }
-});
-elements.playlistPickerList.addEventListener("click", async (e) => {
-  const button = e.target.closest(".playlist-picker-item");
-  if (!button || !state.playlistPickerTrack) return;
-
-  const playlistId = Number.parseInt(button.dataset.playlistId || "", 10);
-  const playlist = state.playlists.find((item) => item.id === playlistId);
-  if (!playlist) return;
-
-  try {
-    setPlaylistPickerBusy(true);
-    setPlaylistPickerStatus(`Adding to ${playlist.name}...`);
-    await addTrackToPlaylist(playlist);
-  } catch (err) {
-    setPlaylistPickerStatus(err.message || "Failed to add track to playlist.", true);
-    setPlaylistPickerBusy(false);
-  }
-});
-elements.playlistPickerCreateForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!state.playlistPickerTrack) return;
-
-  try {
-    setPlaylistPickerBusy(true);
-    setPlaylistPickerStatus("Creating playlist...");
-    const playlist = await createPlaylist(elements.playlistPickerCreateInput.value);
-    setPlaylistPickerStatus(`Adding to ${playlist.name}...`);
-    await addTrackToPlaylist(playlist);
-  } catch (err) {
-    setPlaylistPickerStatus(err.message || "Failed to create playlist.", true);
-    setPlaylistPickerBusy(false);
-  }
-});
+bindPlaylistDomainEvents();
 
 // Search
 elements.searchForm.addEventListener("submit", async (event) => {
@@ -1776,6 +1619,18 @@ elements.queueList.addEventListener("click", async (e) => {
   }
 });
 
+if (elements.clearQueueButton) {
+  elements.clearQueueButton.addEventListener("click", async () => {
+    try {
+      elements.clearQueueButton.disabled = true;
+      await deleteGuildJson("/api/queue");
+      await refreshState();
+    } catch (error) {
+      setErrorBanner(error.message || "Failed to clear queue.");
+    }
+  });
+}
+
 // Transport controls
 elements.toggleConnectionButton.addEventListener("click", async () => {
   try {
@@ -1809,25 +1664,6 @@ elements.skipButton.addEventListener("click", async () => {
 elements.stopButton.addEventListener("click", async () => {
   try { await postGuildJson("/api/stop"); await refreshState(); }
   catch (error) { setErrorBanner(error.message || "Unable to stop."); }
-});
-
-// Create playlist
-document.getElementById("createPlaylistBtn").addEventListener("click", async () => {
-  const name = prompt("Playlist name:");
-  if (!name?.trim()) return;
-  try {
-    await createPlaylist(name);
-    await loadPlaylistsView();
-  } catch (err) {
-    setErrorBanner(err.message || "Failed to create playlist.");
-  }
-});
-
-// Playlist back button
-document.getElementById("playlistBackBtn").addEventListener("click", () => {
-  document.getElementById("playlistDetail").classList.add("hidden");
-  document.getElementById("playlistGrid").style.display = "";
-  currentPlaylistId = null;
 });
 
 // Settings tab switching
@@ -1888,8 +1724,15 @@ document.getElementById("homeQuickPlay").addEventListener("click", quickShuffleP
 
 // ── Boot ───────────────────────────────────────────────────────────────
 async function boot() {
-  const authenticated = await checkAuth();
+  const authCallbackResult = consumeAuthCallbackResult();
+  const authenticated = await checkAuth(authCallbackResult);
   if (!authenticated) return;
+
+  renderSpotifyStatus();
+  const spotifyCallbackResult = consumeSpotifyCallbackResult();
+  if (spotifyCallbackResult) {
+    setPlaylistImportNotice(spotifyCallbackResult.message, spotifyCallbackResult.isError);
+  }
 
   initializeResponsiveLayoutShell();
 
@@ -1901,11 +1744,24 @@ async function boot() {
     await Promise.allSettled([
       ensureLikedLibraryLoaded(),
       refreshVoiceChannels().then(() => refreshState()), // Refresh state immediately after server list is known
+      refreshSpotifyStatus(),
     ]);
     
     renderSearchResults([]);
     updateLikedCount();
     loadHomeView();
+
+    if (spotifyCallbackResult && shouldReopenImportAfterCallback()) {
+      switchView("playlists");
+      await openSpotifyImportModal({
+        preserveDraft: true,
+        statusMessage: spotifyCallbackResult.isError
+          ? spotifyCallbackResult.message
+          : "Spotify connected. Continue the playlist import when ready.",
+        isError: spotifyCallbackResult.isError,
+        focusInput: !spotifyCallbackResult.isError,
+      });
+    }
   } catch (error) {
     console.error("Boot sequence partially failed:", error);
     setErrorBanner("Dashboard loaded with some errors. Please check system status.");

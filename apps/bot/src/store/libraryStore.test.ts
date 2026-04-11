@@ -119,4 +119,162 @@ describe("LibraryStore", () => {
     expect(store.getSettings("user-a")).toEqual({ theme: "midnight" });
     expect(store.getSettings("user-b")).toEqual({ theme: "dark" });
   });
+
+  it("builds unique Spotify import names when unrelated playlists already exist", () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-library-"));
+    const dbPath = path.join(tempDir, "library.db");
+    store = new LibraryStore(dbPath);
+    store.initialize();
+
+    store.createPlaylist("user-a", "Roadtrip");
+    store.createPlaylist("user-a", "Roadtrip (Spotify)");
+
+    expect(store.resolveImportedPlaylistName("user-a", "Roadtrip")).toBe("Roadtrip (Spotify) 2");
+    expect(store.resolveImportedPlaylistName("user-a", "Late Night")).toBe("Late Night");
+  });
+
+  it("tracks linked Spotify playlists and imported occurrence counts per user", () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-library-"));
+    const dbPath = path.join(tempDir, "library.db");
+    store = new LibraryStore(dbPath);
+    store.initialize();
+
+    const linkedPlaylistId = store.createPlaylist("user-a", "Roadtrip (Spotify)", {
+      externalSource: "spotify",
+      externalSourceId: "spotify-playlist-1",
+      externalSourceUrl: "https://open.spotify.com/playlist/spotify-playlist-1",
+      externalSnapshotId: "snapshot-1",
+    });
+    store.addTrackToPlaylist("user-a", linkedPlaylistId, sampleTrack, {
+      externalSource: "spotify",
+      externalSourcePlaylistId: "spotify-playlist-1",
+      externalSourceTrackId: "spotify-track-1",
+      importedAt: "2026-04-09T00:00:00.000Z",
+    });
+    store.addTrackToPlaylist("user-a", linkedPlaylistId, {
+      ...sampleTrack,
+      encodedTrack: "encoded-track-2",
+      identifier: "track-2",
+      title: "Song Title Two",
+      uri: "https://example.com/song-2",
+    }, {
+      externalSource: "spotify",
+      externalSourcePlaylistId: "spotify-playlist-1",
+      externalSourceTrackId: "spotify-track-1",
+      importedAt: "2026-04-09T00:00:01.000Z",
+    });
+    store.addTrackToPlaylist("user-a", linkedPlaylistId, {
+      ...sampleTrack,
+      encodedTrack: "encoded-track-3",
+      identifier: "track-3",
+      title: "Song Title Three",
+      uri: "https://example.com/song-3",
+    }, {
+      externalSource: "spotify",
+      externalSourcePlaylistId: "spotify-playlist-1",
+      externalSourceTrackId: "spotify-track-2",
+      importedAt: "2026-04-09T00:00:02.000Z",
+    });
+
+    const otherUserLinkedPlaylistId = store.createPlaylist("user-b", "Roadtrip", {
+      externalSource: "spotify",
+      externalSourceId: "spotify-playlist-1",
+      externalSourceUrl: "https://open.spotify.com/playlist/spotify-playlist-1",
+    });
+
+    expect(store.findLinkedPlaylist("user-a", "spotify", "spotify-playlist-1")?.id).toBe(linkedPlaylistId);
+    expect(store.findLinkedPlaylist("user-b", "spotify", "spotify-playlist-1")?.id).toBe(otherUserLinkedPlaylistId);
+
+    const counts = store.countImportedTrackOccurrences("user-a", linkedPlaylistId, "spotify", "spotify-playlist-1");
+    expect(Object.fromEntries(counts)).toEqual({
+      "spotify-track-1": 2,
+      "spotify-track-2": 1,
+    });
+  });
+
+  it("stores linked Spotify account tokens outside user settings", () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-library-"));
+    const dbPath = path.join(tempDir, "library.db");
+    store = new LibraryStore(dbPath);
+    store.initialize();
+
+    const saved = store.saveSpotifyAccount("user-a", {
+      accessTokenEncrypted: "encrypted-access-token",
+      refreshTokenEncrypted: "encrypted-refresh-token",
+      tokenType: "Bearer",
+      scope: "playlist-read-private playlist-read-collaborative",
+      expiresAt: "2026-04-09T13:00:00.000Z",
+      connectedAt: "2026-04-09T12:00:00.000Z",
+      updatedAt: "2026-04-09T12:00:00.000Z",
+    });
+
+    expect(saved).toMatchObject({
+      user_id: "user-a",
+      access_token_encrypted: "encrypted-access-token",
+      refresh_token_encrypted: "encrypted-refresh-token",
+      token_type: "Bearer",
+      scope: "playlist-read-private playlist-read-collaborative",
+      expires_at: "2026-04-09T13:00:00.000Z",
+      connected_at: "2026-04-09T12:00:00.000Z",
+    });
+    expect(store.getSettings("user-a")).toEqual({});
+    expect(store.deleteSpotifyAccount("user-a")).toBe(true);
+    expect(store.getSpotifyAccount("user-a")).toBeNull();
+  });
+
+  it("reopens an older library database and upgrades it idempotently", () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-library-"));
+    const dbPath = path.join(tempDir, "library.db");
+    const rawDb = new DatabaseSync(dbPath);
+
+    rawDb.exec(`
+      CREATE TABLE playlists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE playlist_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_id INTEGER NOT NULL,
+        encoded_track TEXT NOT NULL,
+        identifier TEXT,
+        title TEXT NOT NULL,
+        author TEXT NOT NULL,
+        uri TEXT,
+        artwork_url TEXT,
+        duration_ms INTEGER NOT NULL,
+        source_name TEXT,
+        is_stream INTEGER NOT NULL DEFAULT 0,
+        ordinal INTEGER NOT NULL DEFAULT 0,
+        added_at TEXT NOT NULL
+      );
+
+      INSERT INTO playlists (user_id, name, created_at)
+      VALUES ('user-a', 'Legacy Playlist', '2026-04-01T00:00:00.000Z');
+    `);
+    rawDb.close();
+
+    store = new LibraryStore(dbPath);
+    store.initialize();
+    store.initialize();
+
+    const linkedPlaylist = store.createPlaylist("user-a", "Imported", {
+      externalSource: "spotify",
+      externalSourceId: "spotify-playlist-1",
+      externalSourceUrl: "https://open.spotify.com/playlist/spotify-playlist-1",
+    });
+
+    expect(store.getPlaylist("user-a", linkedPlaylist)).toMatchObject({
+      external_source: "spotify",
+      external_source_id: "spotify-playlist-1",
+    });
+
+    const reopened = new LibraryStore(dbPath);
+    reopened.initialize();
+
+    expect(reopened.findLinkedPlaylist("user-a", "spotify", "spotify-playlist-1")?.id).toBe(linkedPlaylist);
+    reopened.close();
+  });
 });

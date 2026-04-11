@@ -2,25 +2,68 @@ services:
   lavalink:
     image: ghcr.io/lavalink-devs/lavalink:4-alpine
     container_name: last-music-bot-lavalink
+    init: true
     restart: unless-stopped
     environment:
       LAVALINK_PASSWORD: ${LAVALINK_PASSWORD}
       SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
       SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+      SPOTIFY_MARKET: ${SPOTIFY_MARKET:-US}
+      YOUTUBE_PO_TOKEN: ${YOUTUBE_PO_TOKEN:-}
+      YOUTUBE_VISITOR_DATA: ${YOUTUBE_VISITOR_DATA:-}
     volumes:
       - ./lavalink/application.yml:/opt/Lavalink/application.yml:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget --header=\"Authorization: $${LAVALINK_PASSWORD}\" -qO- http://127.0.0.1:2333/version >/dev/null 2>&1 || exit 1",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   bot:
     build:
       context: .
       dockerfile: ./apps/bot/Dockerfile
     container_name: last-music-bot-app
+    init: true
     restart: unless-stopped
     env_file:
       - ./.env
     depends_on:
-      - lavalink
+      lavalink:
+        condition: service_healthy
     ports:
-      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "dist/scripts/httpHealthcheck.js", "bot"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
+  backup:
+    build:
+      context: .
+      dockerfile: ./apps/bot/Dockerfile
+    container_name: last-music-bot-backup
+    init: true
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    depends_on:
+      bot:
+        condition: service_started
+    command: ["node", "dist/scripts/backupLoop.js"]
+    volumes:
+      - ./data:/app/data
+      - ./backups:/app/backups
+    security_opt:
+      - no-new-privileges:true

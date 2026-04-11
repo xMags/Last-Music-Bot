@@ -3,8 +3,17 @@ import type { Logger } from "../logger";
 
 const SPOTIFY_TOKEN_ENDPOINT = "https://accounts.spotify.com/api/token";
 const SPOTIFY_API_BASE = "https://api.spotify.com/v1";
-const SPOTIFY_MARKET = "US";
+const DEFAULT_SPOTIFY_MARKET = "US";
 const TOKEN_REFRESH_BUFFER_MS = 60_000;
+
+export class SpotifyCatalogError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly path: string,
+  ) {
+    super(`Spotify API request failed with status ${statusCode} for ${path}.`);
+  }
+}
 
 export type SpotifyCatalogArtist = {
   id: string | null;
@@ -34,12 +43,35 @@ export type SpotifyArtistAlbum = {
   name: string;
 };
 
+export type SpotifyCatalogPlaylistItemKind = "track" | "episode" | "local" | "unknown";
+
+export type SpotifyCatalogPlaylistItem = {
+  addedAt: string | null;
+  kind: SpotifyCatalogPlaylistItemKind;
+  track: SpotifyCatalogTrack | null;
+};
+
+export type SpotifyCatalogPlaylist = {
+  id: string;
+  name: string;
+  url: string;
+  snapshotId: string | null;
+  tracks: SpotifyCatalogPlaylistItem[];
+  total: number;
+  tracksAccessible: boolean;
+};
+
+export type SpotifyCatalogRequestOptions = {
+  accessToken?: string | null;
+};
+
 export interface SpotifyCatalog {
   isConfigured(): boolean;
   searchTracks(query: string, limit?: number): Promise<SpotifyCatalogTrack[]>;
   getTrack(trackId: string): Promise<SpotifyCatalogTrack | null>;
   getAlbum(albumId: string): Promise<SpotifyCatalogAlbum | null>;
   getArtistAlbums(artistId: string, limit?: number): Promise<SpotifyArtistAlbum[]>;
+  getPlaylist(playlistId: string, options?: SpotifyCatalogRequestOptions): Promise<SpotifyCatalogPlaylist | null>;
 }
 
 type FetchLike = typeof fetch;
@@ -87,6 +119,33 @@ type SpotifySearchPayload = {
   };
 };
 
+type SpotifyPlaylistItemPayload = {
+  added_at?: string | null;
+  is_local?: boolean;
+  item?: (SpotifyTrackPayload & { type?: string }) | null;
+  track?: (SpotifyTrackPayload & { type?: string }) | null;
+};
+
+type SpotifyPlaylistTracksPayload = {
+  items?: SpotifyPlaylistItemPayload[];
+  next?: string | null;
+  total?: number;
+};
+
+type SpotifyPlaylistPayload = {
+  id?: string;
+  name?: string;
+  snapshot_id?: string | null;
+  external_urls?: {
+    spotify?: string;
+  };
+  tracks?: SpotifyPlaylistTracksPayload;
+};
+
+function buildSpotifyPlaylistUrl(playlistId: string): string {
+  return `https://open.spotify.com/playlist/${playlistId}`;
+}
+
 function mapArtists(artists: SpotifyTrackPayload["artists"]): SpotifyCatalogArtist[] {
   return (artists ?? [])
     .map((artist) => ({
@@ -127,6 +186,42 @@ function mapTrack(
   };
 }
 
+function mapPlaylistItem(item: SpotifyPlaylistItemPayload): SpotifyCatalogPlaylistItem {
+  const addedAt = typeof item.added_at === "string" && item.added_at.trim() ? item.added_at : null;
+  const rawTrack = item.item ?? item.track ?? null;
+  const itemType = typeof rawTrack?.type === "string" ? rawTrack.type.trim().toLowerCase() : "";
+
+  if (item.is_local) {
+    return {
+      addedAt,
+      kind: "local",
+      track: null,
+    };
+  }
+
+  if (itemType === "episode") {
+    return {
+      addedAt,
+      kind: "episode",
+      track: null,
+    };
+  }
+
+  if (itemType === "track") {
+    return {
+      addedAt,
+      kind: "track",
+      track: mapTrack(rawTrack as SpotifyTrackPayload),
+    };
+  }
+
+  return {
+    addedAt,
+    kind: "unknown",
+    track: null,
+  };
+}
+
 export class SpotifyCatalogService implements SpotifyCatalog {
   private accessToken: {
     token: string;
@@ -153,7 +248,7 @@ export class SpotifyCatalogService implements SpotifyCatalog {
       q: normalizedQuery,
       type: "track",
       limit: String(Math.max(1, Math.min(50, Math.round(limit)))),
-      market: SPOTIFY_MARKET,
+      market: this.getMarket(),
     });
     const payload = await this.fetchApiJson<SpotifySearchPayload>(`/search?${params.toString()}`);
     if (!payload) {
@@ -169,7 +264,7 @@ export class SpotifyCatalogService implements SpotifyCatalog {
       return null;
     }
 
-    const params = new URLSearchParams({ market: SPOTIFY_MARKET });
+    const params = new URLSearchParams({ market: this.getMarket() });
     const payload = await this.fetchApiJson<SpotifyTrackPayload>(
       `/tracks/${encodeURIComponent(normalizedTrackId)}?${params.toString()}`,
       { nullOnNotFound: true },
@@ -188,7 +283,7 @@ export class SpotifyCatalogService implements SpotifyCatalog {
       return null;
     }
 
-    const params = new URLSearchParams({ market: SPOTIFY_MARKET });
+    const params = new URLSearchParams({ market: this.getMarket() });
     const payload = await this.fetchApiJson<SpotifyAlbumPayload>(
       `/albums/${encodeURIComponent(normalizedAlbumId)}?${params.toString()}`,
       { nullOnNotFound: true },
@@ -219,7 +314,7 @@ export class SpotifyCatalogService implements SpotifyCatalog {
     }
 
     const params = new URLSearchParams({
-      market: SPOTIFY_MARKET,
+      market: this.getMarket(),
       include_groups: "album,single",
       limit: String(Math.max(1, Math.min(20, Math.round(limit)))),
     });
@@ -244,6 +339,96 @@ export class SpotifyCatalogService implements SpotifyCatalog {
         seen.add(album.id);
         return true;
       });
+  }
+
+  async getPlaylist(
+    playlistId: string,
+    options: SpotifyCatalogRequestOptions = {},
+  ): Promise<SpotifyCatalogPlaylist | null> {
+    const normalizedPlaylistId = playlistId.trim();
+    if (!normalizedPlaylistId || !this.isConfigured()) {
+      return null;
+    }
+
+    const params = new URLSearchParams({ market: this.getMarket() });
+    const payload = await this.fetchApiJson<SpotifyPlaylistPayload>(
+      `/playlists/${encodeURIComponent(normalizedPlaylistId)}?${params.toString()}`,
+      {
+        nullOnNotFound: true,
+        accessToken: options.accessToken ?? null,
+      },
+    );
+
+    if (!payload?.id || !payload.name) {
+      return null;
+    }
+
+    const hasTracksField = Object.prototype.hasOwnProperty.call(payload, "tracks");
+    let tracks = (payload.tracks?.items ?? []).map((item) => mapPlaylistItem(item));
+    const hasEmbeddedItems = tracks.length > 0;
+    const hasEmbeddedPagination = typeof payload.tracks?.next === "string" && payload.tracks.next.trim();
+
+    if (options.accessToken) {
+      tracks = await this.fetchPlaylistItems(payload.id, options);
+    } else if (hasEmbeddedItems || hasEmbeddedPagination) {
+      let nextPageUrl = typeof payload.tracks?.next === "string" && payload.tracks.next.trim()
+        ? payload.tracks.next
+        : null;
+
+      while (nextPageUrl) {
+        const page = await this.fetchApiJson<SpotifyPlaylistTracksPayload>(nextPageUrl, {
+          accessToken: options.accessToken ?? null,
+        });
+        if (!page) {
+          break;
+        }
+
+        tracks.push(...(page.items ?? []).map((item) => mapPlaylistItem(item)));
+        nextPageUrl = typeof page.next === "string" && page.next.trim() ? page.next : null;
+      }
+    } else if (Number(payload.tracks?.total ?? 0) > 0) {
+      tracks = await this.fetchPlaylistItems(payload.id, options);
+    }
+
+    return {
+      id: payload.id,
+      name: payload.name,
+      url:
+        typeof payload.external_urls?.spotify === "string" && payload.external_urls.spotify.trim()
+          ? payload.external_urls.spotify.trim()
+          : buildSpotifyPlaylistUrl(payload.id),
+      snapshotId:
+        typeof payload.snapshot_id === "string" && payload.snapshot_id.trim() ? payload.snapshot_id.trim() : null,
+      tracks,
+      total: Math.max(tracks.length, Number(payload.tracks?.total ?? tracks.length)),
+      tracksAccessible: hasTracksField,
+    };
+  }
+
+  private async fetchPlaylistItems(
+    playlistId: string,
+    options: SpotifyCatalogRequestOptions = {},
+  ): Promise<SpotifyCatalogPlaylistItem[]> {
+    const params = new URLSearchParams({
+      market: this.getMarket(),
+      limit: "100",
+    });
+    const tracks: SpotifyCatalogPlaylistItem[] = [];
+    let nextPageUrl: string | null = `/playlists/${encodeURIComponent(playlistId)}/items?${params.toString()}`;
+
+    while (nextPageUrl) {
+      const page: SpotifyPlaylistTracksPayload | null = await this.fetchApiJson<SpotifyPlaylistTracksPayload>(nextPageUrl, {
+        accessToken: options.accessToken ?? null,
+      });
+      if (!page) {
+        break;
+      }
+
+      tracks.push(...(page.items ?? []).map((item: SpotifyPlaylistItemPayload) => mapPlaylistItem(item)));
+      nextPageUrl = typeof page.next === "string" && page.next.trim() ? page.next : null;
+    }
+
+    return tracks;
   }
 
   private async getAccessToken(): Promise<string> {
@@ -287,14 +472,25 @@ export class SpotifyCatalogService implements SpotifyCatalog {
     return token;
   }
 
+  private getMarket(): string {
+    const configuredMarket = typeof this.config.spotifyMarket === "string"
+      ? this.config.spotifyMarket.trim().toUpperCase()
+      : "";
+    return configuredMarket || DEFAULT_SPOTIFY_MARKET;
+  }
+
   private async fetchApiJson<T>(
     path: string,
     options: {
       nullOnNotFound?: boolean;
+      accessToken?: string | null;
     } = {},
   ): Promise<T | null> {
-    const token = await this.getAccessToken();
-    const response = await this.fetchImpl(`${SPOTIFY_API_BASE}${path}`, {
+    const token = typeof options.accessToken === "string" && options.accessToken.trim()
+      ? options.accessToken.trim()
+      : await this.getAccessToken();
+    const requestUrl = /^https?:\/\//i.test(path) ? path : `${SPOTIFY_API_BASE}${path}`;
+    const response = await this.fetchImpl(requestUrl, {
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -305,7 +501,7 @@ export class SpotifyCatalogService implements SpotifyCatalog {
     }
 
     if (!response.ok) {
-      throw new Error(`Spotify API request failed with status ${response.status} for ${path}.`);
+      throw new SpotifyCatalogError(response.status, path);
     }
 
     try {

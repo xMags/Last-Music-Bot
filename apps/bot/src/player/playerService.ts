@@ -21,12 +21,54 @@ import { BadRequestError, ConflictError } from "../api/errors";
 import { CONTROL_PANEL_LAUNCH_BUTTON_ID } from "../discord/controlPanelIds";
 import type { Logger } from "../logger";
 import { LavalinkService } from "../lavalink/lavalinkService";
+import {
+  ANNOUNCEMENT_AUTHOR_MAX_LENGTH,
+  ANNOUNCEMENT_DEBOUNCE_MS,
+  ANNOUNCEMENT_PROGRESS_SEGMENTS,
+  ANNOUNCEMENT_TITLE_MAX_LENGTH,
+  ANNOUNCE_TRACKS_SETTING_KEY,
+  AUTOPLAY_ARTIST_ALBUM_LIMIT,
+  AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS,
+  AUTOPLAY_ENABLED_SETTING_KEY,
+  AUTOPLAY_RATE_LIMIT_COOLDOWN_MS,
+  AUTOPLAY_REFRESH_DEBOUNCE_MS,
+  AUTOPLAY_SKIP_EARLY_THRESHOLD_MS,
+  AUTOPLAY_SPOTIFY_SEARCH_LIMIT,
+  AUTOPLAY_TAIL_TARGET,
+  DEFAULT_SESSION_VOLUME,
+  DEFAULT_VOLUME_SETTING_KEY,
+  DEFAULT_VOICE_CHANNEL_SETTING_KEY,
+  LAST_BOUND_TEXT_CHANNEL_SETTING_KEY,
+  RESTORE_RETRY_ATTEMPTS,
+  RESTORE_RETRY_BACKOFF_MS,
+  buildAnnouncementProgressBar,
+  buildAutoplaySearchQuery,
+  buildSpotifyTrackUrl,
+  cloneTrack,
+  collectAutoplaySessionKeys,
+  collectTrackSessionKeys,
+  extractSearchResultTracks,
+  extractSpotifyTrackId,
+  formatAnnouncementDuration,
+  formatErrorMessage,
+  isSpotifyRateLimitError,
+  isSpotifyTrack,
+  isVoiceChannel,
+  normalizeAutoplaySearchTerm,
+  normalizeSettingValue,
+  normalizeTrackValue,
+  parseVolumeSetting,
+  summarizeTrack,
+  truncateAnnouncementText,
+  withQueueActor,
+} from "./playerServiceHelpers";
 import { AutoplayRecommendationService } from "../recommendation/autoplayRecommendationService";
 import type { SpotifyCatalog, SpotifyCatalogAlbum, SpotifyCatalogTrack } from "../spotify/spotifyCatalogService";
 import { buildRecommendationTrackKey } from "../store/libraryStore";
 import { PlayerStore } from "../store/playerStore";
 import type { LibraryStore } from "../store/libraryStore";
 import type {
+  BatchEnqueueResult,
   HealthResponse,
   GuildPlayerState,
   MusicController,
@@ -42,317 +84,6 @@ type ResolvedVoiceChannel = {
   channel: VoiceChannel | StageChannel;
   summary: VoiceChannelSummary;
 };
-
-function isVoiceChannel(channel: GuildBasedChannel | null | undefined): channel is VoiceChannel | StageChannel {
-  return Boolean(
-    channel &&
-      (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice),
-  );
-}
-
-function summarizeTrack(track: any): TrackSummary {
-  const info = track?.info ?? track ?? {};
-
-  return {
-    encodedTrack: track?.encoded ?? track?.encodedTrack ?? "",
-    identifier: info.identifier ?? null,
-    title: info.title ?? "Unknown title",
-    author: info.author ?? "Unknown author",
-    durationMs: Number(info.duration ?? info.length ?? info.durationMs ?? 0),
-    uri: info.uri ?? null,
-    artworkUrl:
-      info.artworkUrl ??
-      info.thumbnail ??
-      track?.pluginInfo?.artworkUrl ??
-      null,
-    sourceName: info.sourceName ?? null,
-    isStream: Boolean(info.isStream),
-  };
-}
-
-function cloneTrack(track: TrackSummary): TrackSummary {
-  return {
-    ...track,
-    requestedByUserId: track.requestedByUserId ?? null,
-    requestedByUsername: track.requestedByUsername ?? null,
-    requestedByAvatar: track.requestedByAvatar ?? null,
-    queueSource: track.queueSource ?? "manual",
-    autoplaySeedTrackId: track.autoplaySeedTrackId ?? null,
-    recommendationReasons: [...(track.recommendationReasons ?? [])],
-  };
-}
-
-function withQueueActor(track: TrackSummary, actor?: QueueActor): TrackSummary {
-  return {
-    ...cloneTrack(track),
-    requestedByUserId: actor?.userId ?? null,
-    requestedByUsername: actor?.username ?? null,
-    requestedByAvatar: actor?.avatar ?? null,
-    queueSource: track.queueSource ?? "manual",
-  };
-}
-
-const DEFAULT_SESSION_VOLUME = 80;
-const ANNOUNCE_TRACKS_SETTING_KEY = "announceTracks";
-const AUTOPLAY_ENABLED_SETTING_KEY = "autoplayEnabled";
-const DEFAULT_VOICE_CHANNEL_SETTING_KEY = "defaultVoiceChannelId";
-const DEFAULT_VOLUME_SETTING_KEY = "defaultVolume";
-const LAST_BOUND_TEXT_CHANNEL_SETTING_KEY = "lastBoundTextChannelId";
-const ANNOUNCEMENT_TITLE_MAX_LENGTH = 32;
-const ANNOUNCEMENT_AUTHOR_MAX_LENGTH = 24;
-const ANNOUNCEMENT_PROGRESS_SEGMENTS = 22;
-const AUTOPLAY_TAIL_TARGET = 5;
-const AUTOPLAY_REFRESH_DEBOUNCE_MS = 150;
-const ANNOUNCEMENT_DEBOUNCE_MS = 750;
-const AUTOPLAY_SKIP_EARLY_THRESHOLD_MS = 45_000;
-const AUTOPLAY_SPOTIFY_SEARCH_LIMIT = 10;
-const AUTOPLAY_ARTIST_ALBUM_LIMIT = 6;
-const AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS = 2;
-const SPOTIFY_TRACK_URI_PATTERN = /(?:https?:\/\/)?open\.spotify\.com\/(?:intl-[^/]+\/)?track\/([A-Za-z0-9]+)(?:[/?].*)?$/i;
-
-function normalizeSettingValue(value: string | undefined): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function parseVolumeSetting(value: string | undefined): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  if (!Number.isFinite(parsed)) {
-    return DEFAULT_SESSION_VOLUME;
-  }
-
-  return Math.max(0, Math.min(100, parsed));
-}
-
-function normalizeTrackValue(value: string | null | undefined): string {
-  return typeof value === "string" ? value.trim().toLowerCase() : "";
-}
-
-function normalizeAutoplayMatchValue(value: string | null | undefined): string {
-  return normalizeTrackValue(normalizeAutoplaySearchTerm(value) || value);
-}
-
-function buildTrackIdentityKey(track: TrackSummary | null | undefined): string | null {
-  if (!track) {
-    return null;
-  }
-
-  const sourceName = normalizeTrackValue(track.sourceName) || "unknown";
-  const identifier = normalizeTrackValue(track.identifier);
-  if (identifier) {
-    return `${sourceName}:${identifier}`;
-  }
-
-  const uri = normalizeTrackValue(track.uri);
-  if (uri) {
-    return `uri:${uri}`;
-  }
-
-  const title = normalizeTrackValue(track.title);
-  const author = normalizeTrackValue(track.author);
-  if (!title || !author) {
-    return null;
-  }
-
-  return buildTrackMetadataKey(track);
-}
-
-function buildTrackMetadataKey(track: TrackSummary | null | undefined): string | null {
-  if (!track) {
-    return null;
-  }
-
-  const title = normalizeTrackValue(track.title);
-  const author = normalizeTrackValue(track.author);
-  if (!title || !author) {
-    return null;
-  }
-
-  const durationMs = Number.isFinite(track.durationMs) ? Math.max(0, Math.round(track.durationMs)) : 0;
-  return `meta:${title}|${author}|${durationMs}`;
-}
-
-function buildTrackLooseMatchKey(track: TrackSummary | null | undefined): string | null {
-  if (!track) {
-    return null;
-  }
-
-  const title = normalizeAutoplayMatchValue(track.title);
-  const author = normalizeAutoplayMatchValue(track.author);
-  if (!title || !author) {
-    return null;
-  }
-
-  return `loose:${title}|${author}`;
-}
-
-function buildTrackSongTitleKey(track: TrackSummary | null | undefined): string | null {
-  if (!track) {
-    return null;
-  }
-
-  const title = normalizeAutoplayMatchValue(track.title);
-  if (!title) {
-    return null;
-  }
-
-  return `song:${title}`;
-}
-
-function collectTrackSessionKeys(track: TrackSummary | null | undefined): string[] {
-  const keys = new Set<string>();
-  const identityKey = buildTrackIdentityKey(track);
-  const metadataKey = buildTrackMetadataKey(track);
-  const looseMatchKey = buildTrackLooseMatchKey(track);
-
-  if (identityKey) {
-    keys.add(identityKey);
-  }
-  if (metadataKey) {
-    keys.add(metadataKey);
-  }
-  if (looseMatchKey) {
-    keys.add(looseMatchKey);
-  }
-
-  return [...keys];
-}
-
-function collectAutoplaySessionKeys(track: TrackSummary | null | undefined): string[] {
-  const keys = new Set<string>(collectTrackSessionKeys(track));
-  const songTitleKey = buildTrackSongTitleKey(track);
-
-  if (songTitleKey) {
-    keys.add(songTitleKey);
-  }
-
-  return [...keys];
-}
-
-function extractSpotifyTrackId(track: TrackSummary | null | undefined): string | null {
-  if (!track) {
-    return null;
-  }
-
-  const spotifyUriMatch = track.uri?.match(SPOTIFY_TRACK_URI_PATTERN);
-  if (spotifyUriMatch?.[1]) {
-    return spotifyUriMatch[1];
-  }
-
-  if (normalizeTrackValue(track.sourceName) === "spotify") {
-    const identifier = normalizeTrackValue(track.identifier);
-    return identifier || null;
-  }
-
-  return null;
-}
-
-function isSpotifyTrack(track: TrackSummary | null | undefined): boolean {
-  return Boolean(extractSpotifyTrackId(track));
-}
-
-function buildSpotifyTrackUrl(trackId: string): string {
-  return `https://open.spotify.com/track/${trackId}`;
-}
-
-function extractSearchResultTracks(result: any): any[] {
-  if (Array.isArray(result?.tracks)) {
-    return result.tracks;
-  }
-
-  if (result?.track) {
-    return [result.track];
-  }
-
-  if (Array.isArray(result?.data)) {
-    return result.data;
-  }
-
-  if (result?.data && typeof result.data === "object") {
-    return [result.data];
-  }
-
-  return [];
-}
-
-function normalizeAutoplaySearchTerm(value: string | null | undefined): string {
-  if (typeof value !== "string") {
-    return "";
-  }
-
-  const bracketless = value
-    .replace(/\[[^\]]*]/g, " ")
-    .replace(/\([^\)]*\)/g, " ");
-  const strippedLeadIn = bracketless
-    .replace(/^(?:the\s+)?making\s+of\s+/i, "")
-    .replace(/^introduction\s+by\s+/i, "");
-
-  return strippedLeadIn
-    .replace(/\b(?:remaster(?:ed)?(?:\s+\d{4})?|live|version|edit|mono|stereo|karaoke|instrumental|deluxe|explicit|clean)\b/gi, " ")
-    .replace(/[|/:;,_\-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function buildAutoplaySearchQuery(
-  title: string | null | undefined,
-  artist: string | null | undefined,
-): string {
-  const parts = [normalizeAutoplaySearchTerm(title), normalizeAutoplaySearchTerm(artist)].filter(Boolean);
-  return parts.join(" ").trim();
-}
-
-function truncateAnnouncementText(value: string | null | undefined, maxLength: number): string {
-  const source = typeof value === "string" ? value.trim() : "";
-  if (!source) {
-    return "Unknown";
-  }
-
-  if (source.length <= maxLength) {
-    return source;
-  }
-
-  return `${source.slice(0, Math.max(0, maxLength - 3))}...`;
-}
-
-function formatAnnouncementDuration(durationMs: number): string {
-  if (!Number.isFinite(durationMs)) {
-    return "--:--";
-  }
-
-  const totalSeconds = Math.floor(Math.max(0, durationMs) / 1_000);
-  const hours = Math.floor(totalSeconds / 3_600);
-  const minutes = Math.floor((totalSeconds % 3_600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-  }
-
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
-function buildAnnouncementProgressBar(positionMs: number, durationMs: number, segments = 10): string {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
-    return "Live stream in progress";
-  }
-
-  const clampedRatio = Math.max(0, Math.min(1, durationMs > 0 ? positionMs / durationMs : 0));
-  const cursorIndex = Math.max(0, Math.min(segments - 1, Math.round(clampedRatio * (segments - 1))));
-  const bar = Array.from({ length: segments }, (_, index) => {
-    if (index < cursorIndex) {
-      return "▬";
-    }
-
-    return index === cursorIndex ? "●" : "─";
-  }).join("");
-
-  return `${bar} ${formatAnnouncementDuration(positionMs)} / ${formatAnnouncementDuration(durationMs)}`;
-}
 
 export class PlayerService implements MusicController {
   private activeGuildId: string;
@@ -385,6 +116,7 @@ export class PlayerService implements MusicController {
   private currentTrackStartedAt = 0;
   private lastAutoplayFailureKey: string | null = null;
   private lastAutoplayFailureAt = 0;
+  private autoplayRateLimitedUntil = 0;
   private autoplayRefreshTimer: NodeJS.Timeout | null = null;
   private nowPlayingAnnouncementTimer: NodeJS.Timeout | null = null;
 
@@ -572,6 +304,7 @@ export class PlayerService implements MusicController {
       const player = this.requirePlayer();
       const track = withQueueActor(await this.resolveTrack(encodedTrack), actor);
 
+      this.clearScheduledAutoplayTailRefresh();
       await this.invalidateAutoplayTail(true);
       this.queue.push(track);
       this.recordRecommendationEvent("queue_add_manual", track, {
@@ -587,6 +320,49 @@ export class PlayerService implements MusicController {
       }
 
       return this.buildStateResponse();
+    });
+  }
+
+  async enqueueMany(encodedTracks: string[], _guildId?: string, actor?: QueueActor): Promise<BatchEnqueueResult> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer();
+      const warnings: string[] = [];
+      let queuedTracks = 0;
+      const startedPlaying = !this.current;
+
+      this.clearScheduledAutoplayTailRefresh();
+      await this.invalidateAutoplayTail(true);
+
+      for (const encodedTrack of encodedTracks) {
+        try {
+          const track = withQueueActor(await this.resolveTrack(encodedTrack), actor);
+          this.queue.push(track);
+          this.recordRecommendationEvent("queue_add_manual", track, {
+            source: "manual",
+            previousTrack: this.getAutoplaySeedTrack(),
+          });
+          queuedTracks += 1;
+        } catch (error) {
+          warnings.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+
+      if (queuedTracks > 0) {
+        if (!this.current) {
+          await this.startNextTrack(player, false);
+        }
+
+        await this.ensureAutoplayTail();
+        await this.persistSnapshot();
+      }
+
+      return {
+        state: this.buildStateResponse(),
+        queuedTracks,
+        warnings,
+        startedPlaying: startedPlaying && queuedTracks > 0,
+      };
     });
   }
 
@@ -647,7 +423,6 @@ export class PlayerService implements MusicController {
       }
 
       this.armIgnoreTrackEnd();
-      await player.stopPlaying(false, false);
       await this.startNextTrack(player);
       return this.buildStateResponse();
     });
@@ -670,6 +445,31 @@ export class PlayerService implements MusicController {
       this.resetAutoplaySession();
       await this.persistSnapshot();
 
+      return this.buildStateResponse();
+    });
+  }
+
+  async clearQueue(): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const queuedTracks = this.queue.map((track) => cloneTrack(track));
+      for (const queuedTrack of queuedTracks) {
+        this.recordRecommendationEvent("queue_remove", queuedTrack, {
+          source: queuedTrack.queueSource ?? "manual",
+          previousTrack: this.current,
+        });
+
+        if (queuedTrack.queueSource === "autoplay") {
+          this.recordRecommendationEvent("autoplay_reject", queuedTrack, {
+            source: "autoplay",
+            previousTrack: this.current,
+          });
+        }
+      }
+
+      this.clearScheduledAutoplayTailRefresh();
+      this.queue = [];
+      await this.persistSnapshot();
       return this.buildStateResponse();
     });
   }
@@ -941,11 +741,8 @@ export class PlayerService implements MusicController {
 
     try {
       await this.lavalink.waitForNodeConnection();
-      await delay(750);
     } catch (error) {
-      this.lastError = String(error);
-      this.log.warn("Skipping restore because Lavalink never connected.", { error: this.lastError });
-      await this.persistSnapshot();
+      await this.skipRestore(formatErrorMessage(error), "Skipping restore because Lavalink never connected.");
       return;
     }
 
@@ -960,52 +757,117 @@ export class PlayerService implements MusicController {
       return;
     }
 
-    const resumed = this.lavalink.consumeResumedPlayer(this.activeGuildId);
+    try {
+      const resumed = this.lavalink.consumeResumedPlayer(this.activeGuildId);
 
-    if (resumed) {
+      if (resumed) {
+        const player = this.lavalink.createPlayer({
+          guildId: this.activeGuildId,
+          voiceChannelId: resolved.channel.id,
+          nodeId: resumed.nodeId,
+          volume: this.volume,
+        });
+
+        await this.runRestoreWithRetry("connect resumed player", async () => {
+          await player.connect();
+        });
+        this.connected = true;
+        this.paused = Boolean(resumed.data?.paused ?? snapshot.paused);
+        this.playing = Boolean(resumed.data?.track && !this.paused);
+        this.currentPositionMs = Number(resumed.data?.state?.position ?? snapshot.currentPositionMs);
+
+        if (!this.current && resumed.data?.track) {
+          this.current = summarizeTrack(resumed.data.track);
+        }
+
+        await this.persistSnapshot();
+        return;
+      }
+
       const player = this.lavalink.createPlayer({
         guildId: this.activeGuildId,
         voiceChannelId: resolved.channel.id,
-        nodeId: resumed.nodeId,
         volume: this.volume,
       });
 
-      await player.connect();
+      await this.runRestoreWithRetry("connect player", async () => {
+        await player.connect();
+      });
       this.connected = true;
-      this.paused = Boolean(resumed.data?.paused ?? snapshot.paused);
-      this.playing = Boolean(resumed.data?.track && !this.paused);
-      this.currentPositionMs = Number(resumed.data?.state?.position ?? snapshot.currentPositionMs);
 
-      if (!this.current && resumed.data?.track) {
-        this.current = summarizeTrack(resumed.data.track);
+      if (this.current) {
+        await this.runRestoreWithRetry("resume track playback", async () => {
+          await this.playTrack(this.current!, snapshot.currentPositionMs);
+        });
+
+        if (snapshot.paused) {
+          await this.runRestoreWithRetry("restore paused state", async () => {
+            await player.pause();
+          });
+          this.paused = true;
+          this.playing = false;
+          await this.persistSnapshot();
+        }
+
+        return;
       }
 
       await this.persistSnapshot();
-      return;
+    } catch (error) {
+      await this.skipRestore(formatErrorMessage(error), "Skipping restore after restore-time player actions failed.");
     }
+  }
 
-    const player = this.lavalink.createPlayer({
-      guildId: this.activeGuildId,
-      voiceChannelId: resolved.channel.id,
-      volume: this.volume,
-    });
+  private isRetryableRestoreError(error: unknown): boolean {
+    const message = formatErrorMessage(error).toLowerCase();
+    return (
+      message.includes("no lavalink node is currently connected") ||
+      message.includes("player is not ready yet") ||
+      message.includes("node is not ready yet") ||
+      message.includes("session is not ready yet") ||
+      message.includes("session is not ready") ||
+      message.includes("node is not connected") ||
+      message.includes("not ready yet")
+    );
+  }
 
-    await player.connect();
-    this.connected = true;
+  private async runRestoreWithRetry<T>(action: string, operation: () => Promise<T>): Promise<T> {
+    let attempt = 0;
 
-    if (this.current) {
-      await this.playTrack(this.current, snapshot.currentPositionMs);
+    while (attempt < RESTORE_RETRY_ATTEMPTS) {
+      attempt += 1;
 
-      if (snapshot.paused) {
-        await player.pause();
-        this.paused = true;
-        this.playing = false;
-        await this.persistSnapshot();
+      try {
+        return await operation();
+      } catch (error) {
+        const retryable = this.isRetryableRestoreError(error);
+        if (!retryable || attempt >= RESTORE_RETRY_ATTEMPTS) {
+          throw error;
+        }
+
+        this.log.warn("Restore action hit a transient Lavalink readiness race; retrying.", {
+          guildId: this.activeGuildId,
+          action,
+          attempt,
+          maxAttempts: RESTORE_RETRY_ATTEMPTS,
+          error: formatErrorMessage(error),
+        });
+        await delay(RESTORE_RETRY_BACKOFF_MS);
       }
-
-      return;
     }
 
+    throw new Error(`Restore action failed unexpectedly: ${action}`);
+  }
+
+  private async skipRestore(message: string, logMessage: string): Promise<void> {
+    this.connected = false;
+    this.playing = false;
+    this.paused = false;
+    this.lastError = message;
+    this.log.warn(logMessage, {
+      guildId: this.activeGuildId,
+      error: message,
+    });
     await this.persistSnapshot();
   }
 
@@ -1310,7 +1172,7 @@ export class PlayerService implements MusicController {
     await this.persistSnapshot();
   }
 
-  private async startNextTrack(player?: any): Promise<void> {
+  private async startNextTrack(player?: any, scheduleTailRefresh = true): Promise<void> {
     const nextTrack = this.queue.shift() ?? null;
 
     if (!nextTrack) {
@@ -1326,7 +1188,9 @@ export class PlayerService implements MusicController {
 
     this.pendingHistoryTrackEncoded = nextTrack.requestedByUserId ? nextTrack.encodedTrack : null;
     await this.playTrack(nextTrack, 0);
-    this.scheduleAutoplayTailRefresh();
+    if (scheduleTailRefresh) {
+      this.scheduleAutoplayTailRefresh();
+    }
   }
 
   private async advancePlayback(player?: any, finishedTrack?: TrackSummary | null): Promise<void> {
@@ -1400,6 +1264,10 @@ export class PlayerService implements MusicController {
       return [];
     }
 
+    if (Date.now() < this.autoplayRateLimitedUntil) {
+      return [];
+    }
+
     const failureKey = buildRecommendationTrackKey(seedTrack);
     if (
       this.lastAutoplayFailureKey === failureKey &&
@@ -1435,6 +1303,7 @@ export class PlayerService implements MusicController {
       if (recommendations.length) {
         this.lastAutoplayFailureKey = null;
         this.lastAutoplayFailureAt = 0;
+        this.autoplayRateLimitedUntil = 0;
         return recommendations;
       }
 
@@ -1442,6 +1311,7 @@ export class PlayerService implements MusicController {
       if (fallbackTrack) {
         this.lastAutoplayFailureKey = null;
         this.lastAutoplayFailureAt = 0;
+        this.autoplayRateLimitedUntil = 0;
         return [fallbackTrack];
       }
 
@@ -1451,6 +1321,9 @@ export class PlayerService implements MusicController {
         guildId: this.activeGuildId,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (isSpotifyRateLimitError(error)) {
+        this.autoplayRateLimitedUntil = Date.now() + AUTOPLAY_RATE_LIMIT_COOLDOWN_MS;
+      }
       this.lastAutoplayFailureKey = failureKey;
       this.lastAutoplayFailureAt = Date.now();
       return [];
@@ -1464,13 +1337,19 @@ export class PlayerService implements MusicController {
     const manualQueue = this.getManualQueue();
     const existingAutoplay = this.getAutoplayQueue();
     const targetCount = Math.max(1, Math.min(10, Math.round(options.targetCount ?? AUTOPLAY_TAIL_TARGET)));
+    const autoplayTargetCount = Math.max(0, targetCount - manualQueue.length);
 
     if (!this.isAutoplayEnabled()) {
       this.queue = [...manualQueue];
       return;
     }
 
-    if (!options.seedTrackOverride && existingAutoplay.length >= targetCount) {
+    if (autoplayTargetCount === 0) {
+      this.queue = [...manualQueue];
+      return;
+    }
+
+    if (!options.seedTrackOverride && existingAutoplay.length >= autoplayTargetCount) {
       this.queue = [...manualQueue, ...existingAutoplay];
       return;
     }
@@ -1478,7 +1357,7 @@ export class PlayerService implements MusicController {
     if (!options.seedTrackOverride && existingAutoplay.length > 0) {
       const recommendations = await this.buildAutoplayRecommendations({
         ...options,
-        targetCount: targetCount - existingAutoplay.length,
+        targetCount: autoplayTargetCount - existingAutoplay.length,
       });
       const nextAutoplay = [...existingAutoplay];
       const existingKeySet = new Set(existingAutoplay.map((track) => buildRecommendationTrackKey(track)));
@@ -1504,7 +1383,7 @@ export class PlayerService implements MusicController {
 
     const recommendations = await this.buildAutoplayRecommendations({
       ...options,
-      targetCount,
+      targetCount: autoplayTargetCount,
     });
     const existingKeys = existingAutoplay.map((track) => buildRecommendationTrackKey(track));
     const nextKeys = recommendations.map((track) => buildRecommendationTrackKey(track));
@@ -1894,6 +1773,7 @@ export class PlayerService implements MusicController {
     this.currentTrackStartedAt = 0;
     this.lastAutoplayFailureKey = null;
     this.lastAutoplayFailureAt = 0;
+    this.autoplayRateLimitedUntil = 0;
     this.sessionId = randomUUID();
   }
 
@@ -1942,6 +1822,12 @@ export class PlayerService implements MusicController {
       this.autoplayRefreshTimer = null;
       void this.runExclusive(async () => {
         if (!this.connected || !this.current) {
+          return;
+        }
+
+        // If something is already buffered behind the current track, keep user
+        // actions like Skip responsive and refill later when the queue runs dry.
+        if (this.queue.length > 0) {
           return;
         }
 

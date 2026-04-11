@@ -6,7 +6,16 @@ import { RuntimeConfig } from "../config";
 import { Logger } from "../logger";
 import type { SpotifyCatalog } from "../spotify/spotifyCatalogService";
 import { PlayerService } from "./playerService";
-import { GuildInfo, HealthResponse, PlayerStateResponse, QueueActor, VoiceChannelSummary, VoiceChannelsResponse, TrackSummary } from "../types";
+import {
+  BatchEnqueueResult,
+  GuildInfo,
+  HealthResponse,
+  PlayerStateResponse,
+  QueueActor,
+  VoiceChannelSummary,
+  VoiceChannelsResponse,
+  TrackSummary,
+} from "../types";
 
 export class PlayerManager {
   private readonly services = new Map<string, PlayerService>();
@@ -72,6 +81,9 @@ export class PlayerManager {
   async enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
     return this.getRef(guildId).enqueue(encodedTrack, undefined, actor);
   }
+  async enqueueMany(encodedTracks: string[], guildId?: string, actor?: QueueActor): Promise<BatchEnqueueResult> {
+    return this.getRef(guildId).enqueueMany(encodedTracks, undefined, actor);
+  }
   async pause(guildId?: string): Promise<PlayerStateResponse> {
     return this.getRef(guildId).pause();
   }
@@ -83,6 +95,9 @@ export class PlayerManager {
   }
   async stop(guildId?: string): Promise<PlayerStateResponse> {
     return this.getRef(guildId).stop();
+  }
+  async clearQueue(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).clearQueue();
   }
   async setVolume(volume: number, guildId?: string): Promise<PlayerStateResponse> {
     return this.getRef(guildId).setVolume(volume, guildId);
