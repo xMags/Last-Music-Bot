@@ -1,16 +1,21 @@
 import http from "node:http";
 import { createApp } from "./api/createApp";
-import { loadConfig, resolveRuntimeConfig } from "./config";
+import { loadConfig, logOperationalWarnings, resolveRuntimeConfig } from "./config";
 import { createDiscordClient, waitForDiscordReady, registerCommands } from "./discord/client";
 import { LavalinkService } from "./lavalink/lavalinkService";
 import { logger } from "./logger";
 import { PlayerManager } from "./player/playerManager";
+import { SpotifyAuthService } from "./spotify/spotifyAuthService";
 import { SpotifyCatalogService } from "./spotify/spotifyCatalogService";
+import { SpotifyEmbedPlaylistService } from "./spotify/spotifyEmbedPlaylistService";
+import { SpotifyPlaylistImportService } from "./spotify/spotifyPlaylistImportService";
+import { SpotifyPublicPlaylistService } from "./spotify/spotifyPublicPlaylistService";
 import { PlayerStore } from "./store/playerStore";
 import { LibraryStore } from "./store/libraryStore";
 
 async function main(): Promise<void> {
   const loadedConfig = loadConfig();
+  logOperationalWarnings(loadedConfig, logger);
   const discordClient = createDiscordClient();
 
   await discordClient.login(loadedConfig.discordToken);
@@ -21,7 +26,20 @@ async function main(): Promise<void> {
   const store = new PlayerStore(config.sqlitePath);
   const libraryStore = new LibraryStore(config.librarySqlitePath);
   const spotifyCatalog = new SpotifyCatalogService(config, logger);
+  const spotifyEmbed = new SpotifyEmbedPlaylistService(logger);
+  const spotifyPublic = new SpotifyPublicPlaylistService(logger);
+  store.initialize();
   libraryStore.initialize();
+  const spotifyAuth = new SpotifyAuthService(config, libraryStore, logger);
+  const spotifyPlaylistImporter = new SpotifyPlaylistImportService(
+    spotifyCatalog,
+    lavalink,
+    libraryStore,
+    logger,
+    spotifyAuth,
+    spotifyEmbed,
+    spotifyPublic,
+  );
 
   discordClient.on("raw", (packet: any) => {
     lavalink.sendRawData(packet);
@@ -46,6 +64,9 @@ async function main(): Promise<void> {
     dashboardPath: config.dashboardPath,
     libraryStore,
     config,
+    spotifyAuth,
+    spotifyPlaylistImporter,
+    logger,
   });
   const server = http.createServer(app);
 
@@ -56,7 +77,8 @@ async function main(): Promise<void> {
   logger.info("Last Music Bot is ready.", {
     initialGuildId: config.guildId,
     guildSelection: config.autoDetectedGuild ? "auto-detected" : "configured",
-    webUrl: `http://${config.webHost === "0.0.0.0" ? "127.0.0.1" : config.webHost}:${config.webPort}`,
+    webUrl: config.webUrl,
+    localWebUrl: `http://${config.webHost === "0.0.0.0" ? "127.0.0.1" : config.webHost}:${config.webPort}`,
   });
 
   const shutdown = async (signal: string) => {

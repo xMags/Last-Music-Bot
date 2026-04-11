@@ -36,7 +36,7 @@
 </p>
 
 > [!NOTE]
-> The bundled Docker Compose setup exposes the dashboard on `127.0.0.1` by default, so the web UI is local-only unless you intentionally change the binding.
+> The bundled Docker Compose setup publishes the dashboard locally at `http://127.0.0.1:3000` by default.
 
 ## Why Last Music Bot
 
@@ -76,8 +76,8 @@ It is designed for personal servers and small communities that want:
       <p>Resume from saved snapshots, honor saved guild defaults, remember preferred voice channels, and keep runtime playback state durable across restarts.</p>
     </td>
     <td width="33%" valign="top">
-      <h3>Spotify-Backed Autoplay</h3>
-      <p>Optionally refill the queue with related tracks using Spotify metadata while preserving requester ownership and avoiding repeat loops in the active session.</p>
+      <h3>Spotify Login + Import</h3>
+      <p>Connect Spotify for private or collaborative playlist import, import supported public playlists without login when Spotify exposes them, and keep autoplay metadata available when credentials are configured.</p>
     </td>
   </tr>
 </table>
@@ -131,13 +131,14 @@ Fill in the required values:
 
 - `DISCORD_TOKEN`
 - `LAVALINK_PASSWORD`
-- `JWT_SECRET`
+- `SESSION_SIGNING_KEY` and `DATA_ENCRYPTION_KEY`
 - `DISCORD_CLIENT_SECRET` if you want dashboard login
 
 Optional but recommended:
 
 - `SPOTIFY_CLIENT_ID`
 - `SPOTIFY_CLIENT_SECRET`
+- `BACKUP_ROOT=/app/backups`
 
 ### 2. Configure Discord OAuth
 
@@ -153,13 +154,27 @@ If you change `WEB_URL`, your redirect URI must match it exactly:
 ${WEB_URL}/api/auth/callback
 ```
 
-### 3. Start the stack
+### 3. Configure Spotify OAuth
+
+Spotify login is optional, but it is required for importing playlists you own or collaborate on.
+
+In the Spotify Developer Dashboard, add this redirect URI:
+
+```text
+${WEB_URL}/api/spotify/callback
+```
+
+Public playlist import can still work without login when Spotify exposes the playlist to the Web API, but some Spotify-managed or editorial playlists may still fail even when the URL is valid.
+
+### 4. Start the stack
 
 ```bash
 docker compose up --build
 ```
 
-### 4. Open the dashboard
+The Compose stack now starts Lavalink, the bot, and the backup sidecar together. Lavalink still becomes healthy first, and the bot healthcheck remains available through `docker compose ps`.
+
+### 5. Open the dashboard
 
 ```text
 http://127.0.0.1:3000
@@ -174,6 +189,7 @@ The bot reads configuration from `.env`. The table below covers the primary runt
 | Variable | Required | Description |
 | --- | --- | --- |
 | `DISCORD_TOKEN` | Yes | Discord bot token |
+| `PROXY_MODE` | No | Proxy handling mode for client IP and rate limiting, defaults to `direct` for localhost use |
 | `DISCORD_CLIENT_SECRET` | Yes for dashboard login | Used for Discord OAuth on the web dashboard |
 | `DISCORD_CLIENT_ID` | No | Bot client ID; auto-detected if left blank |
 | `DISCORD_GUILD_ID` | No | Preferred startup guild; auto-detected if left blank |
@@ -181,14 +197,24 @@ The bot reads configuration from `.env`. The table below covers the primary runt
 | `LAVALINK_HOST` | Yes | Lavalink host, defaults to `lavalink` in Docker |
 | `LAVALINK_PORT` | Yes | Lavalink port, defaults to `2333` |
 | `LAVALINK_PASSWORD` | Yes | Shared Lavalink password |
-| `SPOTIFY_CLIENT_ID` | No | Enables Spotify-backed autoplay behavior |
-| `SPOTIFY_CLIENT_SECRET` | No | Enables Spotify-backed autoplay behavior |
+| `SPOTIFY_CLIENT_ID` | No | Enables Spotify login, playlist import, and Spotify-backed autoplay metadata |
+| `SPOTIFY_CLIENT_SECRET` | No | Enables Spotify login, playlist import, and Spotify-backed autoplay metadata |
+| `SPOTIFY_MARKET` | No | Two-letter market code used for Spotify catalog access when app credentials are used, defaults to `US` |
 | `WEB_HOST` | No | Dashboard bind host |
 | `WEB_PORT` | No | Dashboard port |
 | `WEB_URL` | Yes for OAuth correctness | Public dashboard URL used for callbacks and cookies |
 | `SQLITE_PATH` | No | Player snapshot database path |
 | `LIBRARY_SQLITE_PATH` | No | Library and settings database path |
-| `JWT_SECRET` | Yes | Session signing secret for dashboard authentication |
+| `SESSION_SIGNING_KEY` | Yes | Primary session-signing secret for dashboard authentication |
+| `SESSION_SIGNING_KEY_PREVIOUS` | No | Temporary previous signing key used during rotation for OAuth/session compatibility |
+| `DATA_ENCRYPTION_KEY` | Yes | Primary encryption secret for stored linked-account tokens |
+| `DATA_ENCRYPTION_KEY_PREVIOUS` | No | Temporary previous encryption key used while rotating stored linked-account token encryption |
+| `JWT_SECRET` | Deprecated fallback | Legacy session/encryption secret kept for compatibility during rollout |
+| `BACKUP_ROOT` | No | Backup destination inside the container, defaults to `/app/backups` |
+| `BACKUP_INTERVAL_MINUTES` | No | Scheduled backup interval for the backup sidecar, defaults to `60` |
+| `BACKUP_HOURLY_RETENTION` | No | Number of hourly snapshots to retain, defaults to `48` |
+| `BACKUP_DAILY_RETENTION` | No | Number of daily snapshots to retain, defaults to `14` |
+| `AUDIT_LOG_RETENTION_DAYS` | No | Number of daily JSONL audit log files to retain, defaults to `30` |
 
 ### Configuration Notes
 
@@ -196,7 +222,75 @@ The bot reads configuration from `.env`. The table below covers the primary runt
 - If `DISCORD_CLIENT_ID` is blank, the bot resolves it automatically from the logged-in bot user.
 - If `DISCORD_GUILD_ID` is blank, the bot auto-selects a startup guild from the servers it has joined.
 - If no voice allowlist is configured, the bot discovers available voice channels automatically.
-- In production, `JWT_SECRET` should never be left at a sample value.
+- In production, `SESSION_SIGNING_KEY` and `DATA_ENCRYPTION_KEY` should never be left at sample values.
+- Set `SESSION_SIGNING_KEY_PREVIOUS` and `DATA_ENCRYPTION_KEY_PREVIOUS` temporarily when rotating active secrets, then remove them after the migration window.
+- `JWT_SECRET` can be left unset after migration, but it can remain temporarily to preserve older sessions and linked Spotify credentials while you rotate secrets.
+- Switching from legacy JWT dashboard cookies to database-backed sessions causes a one-time dashboard re-login after deployment.
+- Backups cover runtime user data only. They do not include `.env` or other secret files.
+
+## Backups and Restore
+
+Backups are written locally to `./backups` on the host:
+
+- hourly snapshots: `./backups/hourly/<timestamp-utc>/`
+- daily snapshots: `./backups/daily/<date-utc>/`
+- quick status pointer: `./backups/latest.json`
+
+Each backup contains:
+
+- `library.db`
+- `player.db`
+- `recommendation-track-index.json` when present
+- `manifest.json` with checksums and source metadata
+
+The backup sidecar creates snapshots every hour by default, keeps the newest `48` hourly backups, and keeps the newest `14` daily backups.
+
+Manual one-shot backup:
+
+```bash
+docker compose run --rm backup node dist/scripts/backupData.js manual
+```
+
+Restore a specific backup:
+
+```bash
+docker compose stop bot
+docker compose run --rm backup node dist/scripts/restoreData.js <backup-id>
+docker compose up -d bot
+```
+
+The restore flow verifies the manifest first, creates a pre-restore safety snapshot, restores the tracked data files, and removes stale SQLite `-wal` and `-shm` files before the bot comes back up.
+
+## Audit Logs
+
+Sensitive actions are written as append-only JSONL audit records under `./data/audit/`:
+
+- Discord login success, cancel, failure, logout, and no-shared-guild denial
+- Spotify connect, disconnect, and playlist import
+- Playback control mutations and queue edits
+- Guild settings changes
+- Playlist create/delete/import
+- Backup and restore operations
+
+Audit logs rotate daily as `YYYY-MM-DD.jsonl` and are retained for `30` days by default.
+
+## Secret Rotation
+
+Generate fresh secrets and a rollout checklist:
+
+```bash
+cd apps/bot
+npm run build
+npm run secrets:generate
+```
+
+Recommended rotation flow:
+
+1. Move the current `SESSION_SIGNING_KEY` into `SESSION_SIGNING_KEY_PREVIOUS`.
+2. Move the current `DATA_ENCRYPTION_KEY` into `DATA_ENCRYPTION_KEY_PREVIOUS`.
+3. Set new values for `SESSION_SIGNING_KEY` and `DATA_ENCRYPTION_KEY`.
+4. Keep `JWT_SECRET` only as a temporary legacy fallback if you still need it.
+5. Restart the stack, expect a one-time dashboard re-login, then remove the previous-key values after the migration window.
 
 ## Discord Commands
 
@@ -217,12 +311,29 @@ The dashboard is served directly by the bot and communicates with the local REST
 Main API groups:
 
 - Auth: `/api/auth/login`, `/api/auth/callback`, `/api/auth/me`, `/api/auth/logout`
+- Health: `/api/health`
+- Spotify auth: `/api/spotify/login`, `/api/spotify/callback`, `/api/spotify/status`, `/api/spotify/disconnect`
 - Playback: `/api/state`, `/api/connect`, `/api/disconnect`, `/api/queue`, `/api/play`, `/api/pause`, `/api/resume`, `/api/skip`, `/api/stop`
 - Queue editing: `/api/queue/:index`, `/api/queue/:index/move-up`, `/api/queue/:index/move-down`
-- Library: `/api/liked`, `/api/history`, `/api/playlists`
+- Library: `/api/liked`, `/api/history`, `/api/playlists`, `/api/playlists/import/spotify`
 - Settings: `/api/settings`
+- Guilds: `/api/guilds`, `/api/guilds/:guildId/settings`, `/api/guilds/:guildId/channels`
 
 Guild-scoped playback routes accept an optional `guildId` query parameter so the dashboard can explicitly target the selected server.
+
+## Spotify
+
+Spotify support now covers two separate flows:
+
+- Dashboard login and playlist import
+- Autoplay enrichment and related-track lookup
+
+Playlist import behavior in this repo:
+
+- Public Spotify playlist URLs are supported only when Spotify exposes the playlist through app credentials.
+- Private or collaborative playlists require linking a Spotify account through the dashboard.
+- Imported playlists become local Last Music Bot playlists and playback still runs through Lavalink-resolved tracks.
+- Re-import is append-only in v1: it adds newly seen occurrences but does not delete or reorder existing local items.
 
 ## Autoplay
 
@@ -248,6 +359,16 @@ Stored data includes:
 - `library.db` - liked tracks, history, playlists, user settings, and guild settings
 
 The bot restores saved session state on startup and prefers Lavalink session resume when available.
+
+## Healthchecks
+
+The bundled Docker deployment includes container healthchecks:
+
+- Lavalink is considered healthy when its local HTTP endpoint responds on port `2333`
+- The bot is considered healthy when `/api/health` reports both Discord and Lavalink as ready
+- The bundled bot healthcheck uses a dedicated short-lived bearer token instead of a dashboard session cookie
+
+Use `docker compose ps` to inspect health, and `docker compose logs -f bot lavalink` if one service stays in `starting` or `unhealthy`.
 
 ## Development
 
@@ -278,12 +399,22 @@ The bot includes automated coverage for:
 - Player persistence and restore logic
 - Spotify catalog integration
 - Autoplay and no-repeat behavior
+- Dashboard smoke flows for playlist create/import, Spotify connect/disconnect, and mobile navigation
 
 Run the suite from `apps/bot`:
 
 ```bash
 npm test
+npm run test:e2e
+npm run test:smoke
 ```
+
+Recommended dashboard smoke checks after UI or auth changes:
+
+- Create a playlist from search results, open it, and remove the imported item
+- Open the dedicated `New Playlist` modal and confirm it lands in the playlist detail view
+- Open `Import Spotify Playlist`, verify invalid URLs are rejected, then reconnect Spotify and finish an import
+- Verify the mobile nav drawer and playlist/import modals still behave correctly at widths at or below `768px`
 
 ## Project Structure
 

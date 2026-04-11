@@ -31,7 +31,7 @@ plugins:
     spotify:
       clientId: "${SPOTIFY_CLIENT_ID:}"
       clientSecret: "${SPOTIFY_CLIENT_SECRET:}"
-      countryCode: "US"
+      countryCode: "${SPOTIFY_MARKET:US}"
       playlistLoadLimit: 6
       albumLoadLimit: 6
       resolveArtistsInSearch: false
@@ -40,6 +40,9 @@ plugins:
     allowSearch: true
     allowDirectVideoIds: true
     allowDirectPlaylistIds: true
+    pot:
+      token: "${YOUTUBE_PO_TOKEN:}"
+      visitorData: "${YOUTUBE_VISITOR_DATA:}"
     clients:
       - MUSIC
       - ANDROID_VR

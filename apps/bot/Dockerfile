@@ -1,7 +1,8 @@
 FROM node:24-bookworm-slim AS deps
 WORKDIR /app/apps/bot
 COPY apps/bot/package.json ./
-RUN npm install
+COPY apps/bot/package-lock.json ./
+RUN npm ci
 
 FROM deps AS build
 COPY apps/bot/tsconfig.json ./
@@ -13,7 +14,8 @@ WORKDIR /app/apps/bot
 ENV NODE_ENV=production
 
 COPY apps/bot/package.json ./
-RUN npm install --omit=dev
+COPY apps/bot/package-lock.json ./
+RUN npm ci --omit=dev
 
 COPY --from=build /app/apps/bot/dist ./dist
 COPY dashboard /app/dashboard

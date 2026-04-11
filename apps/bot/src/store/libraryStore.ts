@@ -2,6 +2,14 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { runLibraryMigrations } from "./libraryMigrations";
+import { normalizeScopeValue, rowToTrack } from "./libraryRepositoryShared";
+import { LibraryHistoryRepository } from "./repositories/libraryHistoryRepository";
+import { LibraryLikesRepository } from "./repositories/libraryLikesRepository";
+import { LibraryDashboardSessionRepository } from "./repositories/libraryDashboardSessionRepository";
+import { LibraryPlaylistRepository } from "./repositories/libraryPlaylistRepository";
+import { LibrarySettingsRepository } from "./repositories/librarySettingsRepository";
+import { LibrarySpotifyAccountRepository } from "./repositories/librarySpotifyAccountRepository";
 import type { TrackSummary } from "../types";
 
 // ── Row types ──────────────────────────────────────────────────────────
@@ -41,6 +49,11 @@ export type PlaylistRow = {
   user_id: string;
   name: string;
   created_at: string;
+  external_source: string | null;
+  external_source_id: string | null;
+  external_source_url: string | null;
+  external_snapshot_id: string | null;
+  last_imported_at: string | null;
 };
 
 export type PlaylistItemRow = {
@@ -57,6 +70,73 @@ export type PlaylistItemRow = {
   is_stream: number;
   ordinal: number;
   added_at: string;
+  external_source: string | null;
+  external_source_playlist_id: string | null;
+  external_source_track_id: string | null;
+  imported_at: string | null;
+};
+
+export type PlaylistExternalSource = "spotify";
+
+export type SpotifyAccountRow = {
+  user_id: string;
+  access_token_encrypted: string;
+  refresh_token_encrypted: string;
+  token_type: string;
+  scope: string;
+  expires_at: string;
+  connected_at: string;
+  updated_at: string;
+};
+
+export type SpotifyAccountInput = {
+  accessTokenEncrypted: string;
+  refreshTokenEncrypted: string;
+  tokenType: string;
+  scope: string;
+  expiresAt: string;
+  connectedAt?: string;
+  updatedAt?: string;
+};
+
+export type DashboardSessionRow = {
+  session_id: string;
+  token_hash: string;
+  user_id: string;
+  username: string;
+  avatar: string | null;
+  discriminator: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+};
+
+export type DashboardSessionInput = {
+  sessionId: string;
+  tokenHash: string;
+  userId: string;
+  username: string;
+  avatar: string | null;
+  discriminator: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+};
+
+export type PlaylistSourceMetadataInput = {
+  externalSource?: PlaylistExternalSource | null;
+  externalSourceId?: string | null;
+  externalSourceUrl?: string | null;
+  externalSnapshotId?: string | null;
+  lastImportedAt?: string | null;
+};
+
+export type PlaylistItemSourceMetadataInput = {
+  externalSource?: PlaylistExternalSource | null;
+  externalSourcePlaylistId?: string | null;
+  externalSourceTrackId?: string | null;
+  importedAt?: string | null;
+  addedAt?: string | null;
 };
 
 export type UserSettingRow = {
@@ -276,20 +356,6 @@ export type TrackVectorDocument = {
 };
 
 // ── Helpers ────────────────────────────────────────────────────────────
-function rowToTrack(row: LikedTrackRow | HistoryTrackRow | PlaylistItemRow): TrackSummary {
-  return {
-    encodedTrack: row.encoded_track,
-    identifier: row.identifier,
-    title: row.title,
-    author: row.author,
-    durationMs: row.duration_ms,
-    uri: row.uri,
-    artworkUrl: row.artwork_url,
-    sourceName: row.source_name,
-    isStream: Boolean(row.is_stream),
-  };
-}
-
 export function normalizeRecommendationValue(value: string | null | undefined): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
@@ -383,447 +449,169 @@ export function parseVectorJson(value: string | null | undefined): number[] {
   }
 }
 
-function normalizeScopeValue(value: string | null | undefined): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
 // ── LibraryStore ───────────────────────────────────────────────────────
 export class LibraryStore {
   private readonly db: DatabaseSync;
+  private readonly dashboardSessionRepository: LibraryDashboardSessionRepository;
+  private readonly likesRepository: LibraryLikesRepository;
+  private readonly historyRepository: LibraryHistoryRepository;
+  private readonly playlistsRepository: LibraryPlaylistRepository;
+  private readonly spotifyAccountRepository: LibrarySpotifyAccountRepository;
+  private readonly settingsRepository: LibrarySettingsRepository;
 
   constructor(dbPath: string) {
     mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
+    this.dashboardSessionRepository = new LibraryDashboardSessionRepository(this.db);
+    this.likesRepository = new LibraryLikesRepository(this.db);
+    this.historyRepository = new LibraryHistoryRepository(this.db);
+    this.playlistsRepository = new LibraryPlaylistRepository(this.db);
+    this.spotifyAccountRepository = new LibrarySpotifyAccountRepository(this.db);
+    this.settingsRepository = new LibrarySettingsRepository(this.db);
   }
 
   initialize(): void {
-    this.db.exec(`
-      PRAGMA foreign_keys = ON;
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
+    runLibraryMigrations(this.db);
+  }
 
-      CREATE TABLE IF NOT EXISTS liked_tracks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        encoded_track TEXT NOT NULL,
-        identifier TEXT,
-        title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        uri TEXT,
-        artwork_url TEXT,
-        duration_ms INTEGER NOT NULL,
-        source_name TEXT,
-        is_stream INTEGER NOT NULL DEFAULT 0,
-        added_at TEXT NOT NULL
-      );
+  createDashboardSession(input: DashboardSessionInput): DashboardSessionRow {
+    return this.dashboardSessionRepository.createDashboardSession(input);
+  }
 
-      CREATE TABLE IF NOT EXISTS history_tracks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        guild_id TEXT NOT NULL,
-        encoded_track TEXT NOT NULL,
-        identifier TEXT,
-        title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        uri TEXT,
-        artwork_url TEXT,
-        duration_ms INTEGER NOT NULL,
-        source_name TEXT,
-        is_stream INTEGER NOT NULL DEFAULT 0,
-        played_at TEXT NOT NULL
-      );
+  getDashboardSessionByTokenHash(tokenHash: string): DashboardSessionRow | null {
+    return this.dashboardSessionRepository.getDashboardSessionByTokenHash(tokenHash);
+  }
 
-      CREATE TABLE IF NOT EXISTS playlists (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
+  touchDashboardSession(sessionId: string, lastSeenAt: string, expiresAt: string): boolean {
+    return this.dashboardSessionRepository.touchDashboardSession(sessionId, lastSeenAt, expiresAt);
+  }
 
-      CREATE TABLE IF NOT EXISTS playlist_items (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        playlist_id INTEGER NOT NULL,
-        encoded_track TEXT NOT NULL,
-        identifier TEXT,
-        title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        uri TEXT,
-        artwork_url TEXT,
-        duration_ms INTEGER NOT NULL,
-        source_name TEXT,
-        is_stream INTEGER NOT NULL DEFAULT 0,
-        ordinal INTEGER NOT NULL DEFAULT 0,
-        added_at TEXT NOT NULL,
-        FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
-      );
+  deleteDashboardSessionByTokenHash(tokenHash: string): boolean {
+    return this.dashboardSessionRepository.deleteDashboardSessionByTokenHash(tokenHash);
+  }
 
-      CREATE TABLE IF NOT EXISTS user_settings (
-        user_id TEXT NOT NULL,
-        key TEXT NOT NULL,
-        value TEXT NOT NULL,
-        PRIMARY KEY (user_id, key)
-      );
-
-      CREATE TABLE IF NOT EXISTS guild_settings (
-        guild_id TEXT NOT NULL,
-        key TEXT NOT NULL,
-        value TEXT NOT NULL,
-        PRIMARY KEY (guild_id, key)
-      );
-
-      CREATE TABLE IF NOT EXISTS recommendation_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT,
-        guild_id TEXT,
-        session_id TEXT,
-        source TEXT,
-        event_type TEXT NOT NULL,
-        track_key TEXT NOT NULL,
-        identifier TEXT,
-        normalized_title TEXT NOT NULL,
-        normalized_author TEXT NOT NULL,
-        primary_artist TEXT NOT NULL,
-        title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        uri TEXT,
-        artwork_url TEXT,
-        duration_ms INTEGER NOT NULL,
-        source_name TEXT,
-        is_stream INTEGER NOT NULL DEFAULT 0,
-        encoded_track TEXT NOT NULL,
-        previous_track_key TEXT,
-        previous_primary_artist TEXT,
-        position_ms INTEGER,
-        metadata_json TEXT,
-        created_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS track_transition_stats (
-        user_id TEXT,
-        guild_id TEXT,
-        from_track_key TEXT NOT NULL,
-        to_track_key TEXT NOT NULL,
-        play_count INTEGER NOT NULL DEFAULT 0,
-        complete_count INTEGER NOT NULL DEFAULT 0,
-        early_skip_count INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (user_id, guild_id, from_track_key, to_track_key)
-      );
-
-      CREATE TABLE IF NOT EXISTS artist_transition_stats (
-        user_id TEXT,
-        guild_id TEXT,
-        from_artist_key TEXT NOT NULL,
-        to_artist_key TEXT NOT NULL,
-        play_count INTEGER NOT NULL DEFAULT 0,
-        complete_count INTEGER NOT NULL DEFAULT 0,
-        early_skip_count INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (user_id, guild_id, from_artist_key, to_artist_key)
-      );
-
-      CREATE TABLE IF NOT EXISTS user_track_affinity (
-        user_id TEXT NOT NULL,
-        track_key TEXT NOT NULL,
-        score REAL NOT NULL DEFAULT 0,
-        queue_adds INTEGER NOT NULL DEFAULT 0,
-        play_starts INTEGER NOT NULL DEFAULT 0,
-        completes INTEGER NOT NULL DEFAULT 0,
-        skips INTEGER NOT NULL DEFAULT 0,
-        likes INTEGER NOT NULL DEFAULT 0,
-        playlist_adds INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (user_id, track_key)
-      );
-
-      CREATE TABLE IF NOT EXISTS user_artist_affinity (
-        user_id TEXT NOT NULL,
-        artist_key TEXT NOT NULL,
-        score REAL NOT NULL DEFAULT 0,
-        play_starts INTEGER NOT NULL DEFAULT 0,
-        completes INTEGER NOT NULL DEFAULT 0,
-        skips INTEGER NOT NULL DEFAULT 0,
-        likes INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (user_id, artist_key)
-      );
-
-      CREATE TABLE IF NOT EXISTS guild_track_affinity (
-        guild_id TEXT NOT NULL,
-        track_key TEXT NOT NULL,
-        score REAL NOT NULL DEFAULT 0,
-        play_starts INTEGER NOT NULL DEFAULT 0,
-        completes INTEGER NOT NULL DEFAULT 0,
-        skips INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (guild_id, track_key)
-      );
-
-      CREATE TABLE IF NOT EXISTS autoplay_reject_memory (
-        user_id TEXT NOT NULL,
-        guild_id TEXT NOT NULL,
-        track_key TEXT NOT NULL,
-        normalized_title TEXT NOT NULL,
-        primary_artist TEXT NOT NULL,
-        reject_count INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (user_id, guild_id, track_key)
-      );
-
-      CREATE TABLE IF NOT EXISTS track_vectors (
-        track_key TEXT PRIMARY KEY,
-        identifier TEXT,
-        encoded_track TEXT NOT NULL,
-        title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        uri TEXT,
-        artwork_url TEXT,
-        duration_ms INTEGER NOT NULL,
-        source_name TEXT,
-        is_stream INTEGER NOT NULL DEFAULT 0,
-        normalized_title TEXT NOT NULL,
-        normalized_author TEXT NOT NULL,
-        primary_artist TEXT NOT NULL,
-        album_name TEXT,
-        vector_json TEXT NOT NULL DEFAULT '[]',
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS user_taste_vectors (
-        user_id TEXT PRIMARY KEY,
-        vector_json TEXT NOT NULL DEFAULT '[]',
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS guild_taste_vectors (
-        guild_id TEXT PRIMARY KEY,
-        vector_json TEXT NOT NULL DEFAULT '[]',
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_liked_user ON liked_tracks(user_id);
-      CREATE INDEX IF NOT EXISTS idx_history_user ON history_tracks(user_id);
-      CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id);
-      CREATE INDEX IF NOT EXISTS idx_recommendation_events_user ON recommendation_events(user_id, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_recommendation_events_guild ON recommendation_events(guild_id, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_recommendation_events_track ON recommendation_events(track_key, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_track_transition_from ON track_transition_stats(from_track_key, updated_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_artist_transition_from ON artist_transition_stats(from_artist_key, updated_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_user_track_affinity_score ON user_track_affinity(user_id, score DESC);
-      CREATE INDEX IF NOT EXISTS idx_user_artist_affinity_score ON user_artist_affinity(user_id, score DESC);
-      CREATE INDEX IF NOT EXISTS idx_guild_track_affinity_score ON guild_track_affinity(guild_id, score DESC);
-    `);
-
-    this.db.exec(`
-      DELETE FROM liked_tracks
-      WHERE identifier IS NOT NULL
-        AND EXISTS (
-          SELECT 1
-          FROM liked_tracks AS newer
-          WHERE newer.user_id = liked_tracks.user_id
-            AND newer.identifier = liked_tracks.identifier
-            AND (
-              newer.added_at > liked_tracks.added_at
-              OR (newer.added_at = liked_tracks.added_at AND newer.id > liked_tracks.id)
-            )
-        );
-
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_liked_user_identifier_unique
-      ON liked_tracks(user_id, identifier)
-      WHERE identifier IS NOT NULL;
-    `);
+  deleteExpiredDashboardSessions(nowIso: string): number {
+    return this.dashboardSessionRepository.deleteExpiredDashboardSessions(nowIso);
   }
 
   // ── Liked Tracks ───────────────────────────────────────────────────
   getLikedTracks(userId: string): { id: number; track: TrackSummary; addedAt: string }[] {
-    const rows = this.db
-      .prepare("SELECT * FROM liked_tracks WHERE user_id = ? ORDER BY added_at DESC, id DESC")
-      .all(userId) as LikedTrackRow[];
-
-    return rows.map((row) => ({ id: row.id, track: rowToTrack(row), addedAt: row.added_at }));
+    return this.likesRepository.getLikedTracks(userId);
   }
 
   isTrackLiked(userId: string, identifier: string): boolean {
-    const row = this.db
-      .prepare("SELECT id FROM liked_tracks WHERE user_id = ? AND identifier = ? LIMIT 1")
-      .get(userId, identifier) as { id: number } | undefined;
-
-    return Boolean(row);
+    return this.likesRepository.isTrackLiked(userId, identifier);
   }
 
   addLikedTrack(userId: string, track: TrackSummary): { id: number; alreadyLiked: boolean } {
-    const identifier = track.identifier ?? track.encodedTrack;
-    const existing = this.db
-      .prepare("SELECT id FROM liked_tracks WHERE user_id = ? AND identifier = ? ORDER BY added_at DESC, id DESC LIMIT 1")
-      .get(userId, identifier) as { id: number } | undefined;
+    const result = this.likesRepository.addLikedTrack(userId, track);
 
-    if (existing) {
-      return { id: existing.id, alreadyLiked: true };
+    if (!result.alreadyLiked) {
+      this.recordRecommendationEvent({
+        type: "like",
+        userId,
+        source: track.queueSource ?? "manual",
+        track,
+      });
     }
 
-    const result = this.db
-      .prepare(`
-        INSERT INTO liked_tracks (user_id, encoded_track, identifier, title, author, uri, artwork_url, duration_ms, source_name, is_stream, added_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        userId,
-        track.encodedTrack,
-        identifier,
-        track.title,
-        track.author,
-        track.uri,
-        track.artworkUrl,
-        track.durationMs,
-        track.sourceName,
-        Number(track.isStream),
-        new Date().toISOString(),
-      );
-
-    this.recordRecommendationEvent({
-      type: "like",
-      userId,
-      source: track.queueSource ?? "manual",
-      track,
-    });
-
-    return { id: Number(result.lastInsertRowid), alreadyLiked: false };
+    return result;
   }
 
   removeLikedTrack(userId: string, likedId: number): boolean {
-    const result = this.db
-      .prepare("DELETE FROM liked_tracks WHERE id = ? AND user_id = ?")
-      .run(likedId, userId);
-
-    return result.changes > 0;
+    return this.likesRepository.removeLikedTrack(userId, likedId);
   }
 
   removeLikedTrackByIdentifier(userId: string, identifier: string): boolean {
-    const row = this.db
-      .prepare("SELECT * FROM liked_tracks WHERE user_id = ? AND identifier = ? ORDER BY added_at DESC, id DESC LIMIT 1")
-      .get(userId, identifier) as LikedTrackRow | undefined;
-    const result = this.db
-      .prepare("DELETE FROM liked_tracks WHERE user_id = ? AND identifier = ?")
-      .run(userId, identifier);
+    const track = this.likesRepository.getMostRecentLikedTrackByIdentifier(userId, identifier);
+    const removed = this.likesRepository.removeLikedTrackByIdentifier(userId, identifier);
 
-    if (result.changes > 0 && row) {
+    if (removed && track) {
       this.recordRecommendationEvent({
         type: "unlike",
         userId,
         source: "manual",
-        track: rowToTrack(row),
+        track,
       });
     }
 
-    return result.changes > 0;
+    return removed;
   }
 
   // ── History ────────────────────────────────────────────────────────
   getHistory(userId: string, limit = 50): { id: number; track: TrackSummary; guildId: string; playedAt: string }[] {
-    const rows = this.db
-      .prepare("SELECT * FROM history_tracks WHERE user_id = ? ORDER BY played_at DESC LIMIT ?")
-      .all(userId, limit) as HistoryTrackRow[];
-
-    return rows.map((row) => ({
-      id: row.id,
-      track: rowToTrack(row),
-      guildId: row.guild_id,
-      playedAt: row.played_at,
-    }));
+    return this.historyRepository.getHistory(userId, limit);
   }
 
   addHistoryTrack(userId: string, guildId: string, track: TrackSummary): void {
-    this.db
-      .prepare(`
-        INSERT INTO history_tracks (user_id, guild_id, encoded_track, identifier, title, author, uri, artwork_url, duration_ms, source_name, is_stream, played_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        userId,
-        guildId,
-        track.encodedTrack,
-        track.identifier,
-        track.title,
-        track.author,
-        track.uri,
-        track.artworkUrl,
-        track.durationMs,
-        track.sourceName,
-        Number(track.isStream),
-        new Date().toISOString(),
-      );
+    this.historyRepository.addHistoryTrack(userId, guildId, track);
   }
 
   // ── Playlists ──────────────────────────────────────────────────────
   getPlaylists(userId: string): PlaylistRow[] {
-    return this.db
-      .prepare("SELECT * FROM playlists WHERE user_id = ? ORDER BY created_at DESC")
-      .all(userId) as PlaylistRow[];
+    return this.playlistsRepository.getPlaylists(userId);
   }
 
-  createPlaylist(userId: string, name: string): number {
-    const result = this.db
-      .prepare("INSERT INTO playlists (user_id, name, created_at) VALUES (?, ?, ?)")
-      .run(userId, name, new Date().toISOString());
+  getPlaylist(userId: string, playlistId: number): PlaylistRow | null {
+    return this.playlistsRepository.getPlaylist(userId, playlistId);
+  }
 
-    return Number(result.lastInsertRowid);
+  findLinkedPlaylist(
+    userId: string,
+    externalSource: PlaylistExternalSource,
+    externalSourceId: string,
+  ): PlaylistRow | null {
+    return this.playlistsRepository.findLinkedPlaylist(userId, externalSource, externalSourceId);
+  }
+
+  createPlaylist(userId: string, name: string, source: PlaylistSourceMetadataInput = {}): number {
+    return this.playlistsRepository.createPlaylist(userId, name, source);
+  }
+
+  updatePlaylistSourceMetadata(
+    userId: string,
+    playlistId: number,
+    source: PlaylistSourceMetadataInput,
+  ): PlaylistRow | null {
+    return this.playlistsRepository.updatePlaylistSourceMetadata(userId, playlistId, source);
+  }
+
+  resolveImportedPlaylistName(userId: string, baseName: string, sourceLabel = "Spotify"): string {
+    return this.playlistsRepository.resolveImportedPlaylistName(userId, baseName, sourceLabel);
+  }
+
+  countImportedTrackOccurrences(
+    userId: string,
+    playlistId: number,
+    externalSource: PlaylistExternalSource,
+    externalSourcePlaylistId: string,
+  ): Map<string, number> {
+    return this.playlistsRepository.countImportedTrackOccurrences(
+      userId,
+      playlistId,
+      externalSource,
+      externalSourcePlaylistId,
+    );
   }
 
   deletePlaylist(userId: string, playlistId: number): boolean {
-    const result = this.db
-      .prepare("DELETE FROM playlists WHERE id = ? AND user_id = ?")
-      .run(playlistId, userId);
-
-    return result.changes > 0;
+    return this.playlistsRepository.deletePlaylist(userId, playlistId);
   }
 
   getPlaylistTracks(userId: string, playlistId: number): { id: number; track: TrackSummary; addedAt: string }[] {
-    // Verify ownership
-    const playlist = this.db
-      .prepare("SELECT id FROM playlists WHERE id = ? AND user_id = ?")
-      .get(playlistId, userId) as { id: number } | undefined;
-
-    if (!playlist) return [];
-
-    const rows = this.db
-      .prepare("SELECT * FROM playlist_items WHERE playlist_id = ? ORDER BY ordinal ASC, id ASC")
-      .all(playlistId) as PlaylistItemRow[];
-
-    return rows.map((row) => ({ id: row.id, track: rowToTrack(row), addedAt: row.added_at }));
+    return this.playlistsRepository.getPlaylistTracks(userId, playlistId);
   }
 
-  addTrackToPlaylist(userId: string, playlistId: number, track: TrackSummary): number | null {
-    // Verify ownership
-    const playlist = this.db
-      .prepare("SELECT id FROM playlists WHERE id = ? AND user_id = ?")
-      .get(playlistId, userId) as { id: number } | undefined;
-
-    if (!playlist) return null;
-
-    // Get next ordinal
-    const maxRow = this.db
-      .prepare("SELECT COALESCE(MAX(ordinal), -1) AS max_ord FROM playlist_items WHERE playlist_id = ?")
-      .get(playlistId) as { max_ord: number };
-
-    const result = this.db
-      .prepare(`
-        INSERT INTO playlist_items (playlist_id, encoded_track, identifier, title, author, uri, artwork_url, duration_ms, source_name, is_stream, ordinal, added_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        playlistId,
-        track.encodedTrack,
-        track.identifier,
-        track.title,
-        track.author,
-        track.uri,
-        track.artworkUrl,
-        track.durationMs,
-        track.sourceName,
-        Number(track.isStream),
-        maxRow.max_ord + 1,
-        new Date().toISOString(),
-      );
+  addTrackToPlaylist(
+    userId: string,
+    playlistId: number,
+    track: TrackSummary,
+    source: PlaylistItemSourceMetadataInput = {},
+  ): number | null {
+    const playlistItemId = this.playlistsRepository.addTrackToPlaylist(userId, playlistId, track, source);
+    if (playlistItemId === null) {
+      return null;
+    }
 
     this.recordRecommendationEvent({
       type: "playlist_add",
@@ -835,150 +623,63 @@ export class LibraryStore {
       },
     });
 
-    return Number(result.lastInsertRowid);
+    return playlistItemId;
   }
 
   removeTrackFromPlaylist(userId: string, playlistId: number, itemId: number): boolean {
-    // Verify ownership
-    const playlist = this.db
-      .prepare("SELECT id FROM playlists WHERE id = ? AND user_id = ?")
-      .get(playlistId, userId) as { id: number } | undefined;
+    return this.playlistsRepository.removeTrackFromPlaylist(userId, playlistId, itemId);
+  }
 
-    if (!playlist) return false;
+  getSpotifyAccount(userId: string): SpotifyAccountRow | null {
+    return this.spotifyAccountRepository.getSpotifyAccount(userId);
+  }
 
-    const result = this.db
-      .prepare("DELETE FROM playlist_items WHERE id = ? AND playlist_id = ?")
-      .run(itemId, playlistId);
+  saveSpotifyAccount(userId: string, account: SpotifyAccountInput): SpotifyAccountRow {
+    return this.spotifyAccountRepository.saveSpotifyAccount(userId, account);
+  }
 
-    return result.changes > 0;
+  deleteSpotifyAccount(userId: string): boolean {
+    return this.spotifyAccountRepository.deleteSpotifyAccount(userId);
   }
 
   // ── User Settings ──────────────────────────────────────────────────
   getSettings(userId: string): Record<string, string> {
-    const rows = this.db
-      .prepare("SELECT key, value FROM user_settings WHERE user_id = ?")
-      .all(userId) as UserSettingRow[];
-
-    const settings: Record<string, string> = {};
-    for (const row of rows) {
-      settings[row.key] = row.value;
-    }
-    return settings;
+    return this.settingsRepository.getSettings(userId);
   }
 
   setSetting(userId: string, key: string, value: string): void {
-    this.db
-      .prepare(`
-        INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?)
-        ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value
-      `)
-      .run(userId, key, value);
+    this.settingsRepository.setSetting(userId, key, value);
   }
 
   // ── Guild Settings ─────────────────────────────────────────────────
   getGuildSettings(guildId: string): Record<string, string> {
-    const rows = this.db
-      .prepare("SELECT key, value FROM guild_settings WHERE guild_id = ?")
-      .all(guildId) as GuildSettingRow[];
-
-    const settings: Record<string, string> = {};
-    for (const row of rows) {
-      settings[row.key] = row.value;
-    }
-    return settings;
+    return this.settingsRepository.getGuildSettings(guildId);
   }
 
   setGuildSetting(guildId: string, key: string, value: string): void {
-    this.db
-      .prepare(`
-        INSERT INTO guild_settings (guild_id, key, value) VALUES (?, ?, ?)
-        ON CONFLICT(guild_id, key) DO UPDATE SET value = excluded.value
-      `)
-      .run(guildId, key, value);
+    this.settingsRepository.setGuildSetting(guildId, key, value);
   }
 
   // ── Home Recommendations ────────────────────────────────────────────
 
   /** "Jump Back In" – recent unique tracks the user listened to */
   getRecentUniqueHistory(userId: string, limit = 12): { track: TrackSummary; playedAt: string }[] {
-    const rows = this.db
-      .prepare(`
-        SELECT * FROM history_tracks
-        WHERE user_id = ? AND id IN (
-          SELECT MAX(id) FROM history_tracks
-          WHERE user_id = ?
-          GROUP BY identifier
-        )
-        ORDER BY played_at DESC
-        LIMIT ?
-      `)
-      .all(userId, userId, limit) as HistoryTrackRow[];
-
-    return rows.map((row) => ({
-      track: rowToTrack(row),
-      playedAt: row.played_at,
-    }));
+    return this.historyRepository.getRecentUniqueHistory(userId, limit);
   }
 
   /** "On Heavy Rotation" – most-played tracks in the last 30 days */
   getTopTracks(userId: string, limit = 12): { track: TrackSummary; playCount: number }[] {
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const rows = this.db
-      .prepare(`
-        SELECT *, COUNT(*) AS play_count FROM history_tracks
-        WHERE user_id = ? AND played_at >= ?
-        GROUP BY identifier
-        ORDER BY play_count DESC
-        LIMIT ?
-      `)
-      .all(userId, thirtyDaysAgo, limit) as (HistoryTrackRow & { play_count: number })[];
-
-    return rows.map((row) => ({
-      track: rowToTrack(row),
-      playCount: row.play_count,
-    }));
+    return this.historyRepository.getTopTracks(userId, limit);
   }
 
   /** "Rediscover Favorites" – liked tracks not played in the past 7 days */
   getRediscoverTracks(userId: string, limit = 12): { track: TrackSummary }[] {
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-    const rows = this.db
-      .prepare(`
-        SELECT l.* FROM liked_tracks l
-        WHERE l.user_id = ?
-          AND NOT EXISTS (
-            SELECT 1 FROM history_tracks h
-            WHERE h.user_id = l.user_id
-              AND h.identifier = l.identifier
-              AND h.played_at >= ?
-          )
-        ORDER BY RANDOM()
-        LIMIT ?
-      `)
-      .all(userId, sevenDaysAgo, limit) as LikedTrackRow[];
-
-    return rows.map((row) => ({
-      track: rowToTrack(row),
-    }));
+    return this.historyRepository.getRediscoverTracks(userId, limit);
   }
 
   /** "Server Trending" – popular tracks in a guild by OTHER users */
   getServerTrending(userId: string, guildId: string, limit = 12): { track: TrackSummary; playCount: number }[] {
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-    const rows = this.db
-      .prepare(`
-        SELECT *, COUNT(*) AS play_count FROM history_tracks
-        WHERE guild_id = ? AND user_id != ? AND played_at >= ?
-        GROUP BY identifier
-        ORDER BY play_count DESC
-        LIMIT ?
-      `)
-      .all(guildId, userId, sevenDaysAgo, limit) as (HistoryTrackRow & { play_count: number })[];
-
-    return rows.map((row) => ({
-      track: rowToTrack(row),
-      playCount: row.play_count,
-    }));
+    return this.historyRepository.getServerTrending(userId, guildId, limit);
   }
 
   recordRecommendationEvent(input: RecommendationEventInput): void {

@@ -14,6 +14,7 @@ import type {
 } from "../spotify/spotifyCatalogService";
 import { LibraryStore } from "../store/libraryStore";
 import { PlayerStore } from "../store/playerStore";
+import type { PersistedSnapshot, TrackSummary } from "../types";
 import { PlayerService } from "./playerService";
 
 const sampleTrackInfo = {
@@ -34,6 +35,27 @@ function createRawTrack(encoded: string, infoOverrides: Partial<typeof sampleTra
       ...sampleTrackInfo,
       ...infoOverrides,
     },
+  };
+}
+
+function createTrackSummary(overrides: Partial<TrackSummary> = {}) {
+  return {
+    encodedTrack: "restored-track",
+    identifier: "restored-track-1",
+    title: "Restored Song",
+    author: "Restored Artist",
+    durationMs: 180_000,
+    uri: "https://example.com/restored-song",
+    artworkUrl: null,
+    sourceName: "youtube",
+    isStream: false,
+    requestedByUserId: "user-a",
+    requestedByUsername: "Alice",
+    requestedByAvatar: null,
+    queueSource: "manual" as const,
+    autoplaySeedTrackId: null,
+    recommendationReasons: [],
+    ...overrides,
   };
 }
 
@@ -70,9 +92,21 @@ function createSpotifyAlbum(
 class FakePlayer {
   connected = true;
   position = 0;
+  connectCalls = 0;
+  playCalls = 0;
+  stopCalls = 0;
+  pauseCalls = 0;
   volumeCalls: number[] = [];
+  connectFailures: Error[] = [];
+  playFailures: Error[] = [];
+  pauseFailures: Error[] = [];
 
   async connect() {
+    this.connectCalls += 1;
+    const failure = this.connectFailures.shift();
+    if (failure) {
+      throw failure;
+    }
     this.connected = true;
   }
 
@@ -81,14 +115,27 @@ class FakePlayer {
   }
 
   async play(payload: { position?: number }) {
+    this.playCalls += 1;
+    const failure = this.playFailures.shift();
+    if (failure) {
+      throw failure;
+    }
     this.position = payload.position ?? 0;
   }
 
-  async pause() {}
+  async pause() {
+    this.pauseCalls += 1;
+    const failure = this.pauseFailures.shift();
+    if (failure) {
+      throw failure;
+    }
+  }
 
   async resume() {}
 
-  async stopPlaying() {}
+  async stopPlaying() {
+    this.stopCalls += 1;
+  }
 
   async destroy() {
     this.connected = false;
@@ -101,6 +148,7 @@ class FakeLavalinkService {
   manager = new EventEmitter();
   private readonly players = new Map<string, FakePlayer>();
   readonly rawSearchCalls: Array<{ query: string; guildId?: string | null }> = [];
+  waitForNodeConnectionCalls = 0;
   spotifyAvailable = true;
   private readonly rawSearchResults = new Map<string, { tracks: any[] } | Error>();
 
@@ -113,7 +161,9 @@ class FakeLavalinkService {
     };
   }
 
-  async waitForNodeConnection() {}
+  async waitForNodeConnection() {
+    this.waitForNodeConnectionCalls += 1;
+  }
 
   consumeResumedPlayer() {
     return null;
@@ -322,6 +372,7 @@ function createConfig(tempDir: string): RuntimeConfig {
   return {
     nodeEnv: "test",
     discordToken: "discord-token",
+    proxyMode: "direct",
     configuredDiscordClientId: "configured-client-id",
     allowedVoiceChannelIds: [],
     lavalinkHost: "localhost",
@@ -335,6 +386,8 @@ function createConfig(tempDir: string): RuntimeConfig {
     sqlitePath: path.join(tempDir, "player.db"),
     librarySqlitePath: path.join(tempDir, "library.db"),
     discordClientSecret: "discord-client-secret",
+    sessionSigningKey: "test-session-signing-key",
+    dataEncryptionKey: "test-data-encryption-key",
     jwtSecret: "test-jwt-secret",
     dashboardPath: path.resolve(__dirname, "../../../dashboard"),
     resumeTimeoutMs: 300_000,
@@ -408,16 +461,11 @@ describe("PlayerService history attribution", () => {
     connected?: boolean;
     guildSettings?: Record<string, string>;
     configOverrides?: Partial<RuntimeConfig>;
-    snapshot?: {
-      guildId: string;
-      selectedVoiceChannelId: string | null;
-      connected: boolean;
-      paused: boolean;
-      volume: number;
-      current: null;
-      currentPositionMs: number;
-      queue: [];
-      updatedAt: string;
+    snapshot?: PersistedSnapshot;
+    playerFailures?: {
+      connect?: Error[];
+      play?: Error[];
+      pause?: Error[];
     };
     textChannels?: Array<{ id: string; sent: unknown[]; send: (payload: unknown) => Promise<unknown> }>;
     voiceChannelIds?: string[];
@@ -459,7 +507,10 @@ describe("PlayerService history attribution", () => {
     Object.entries(options.rawSearchErrors ?? {}).forEach(([query, error]) => {
       lavalink.setRawSearchError(query, error);
     });
-    lavalink.createPlayer({ guildId: "guild-1" });
+    const player = lavalink.createPlayer({ guildId: "guild-1" });
+    player.connectFailures = [...(options.playerFailures?.connect ?? [])];
+    player.playFailures = [...(options.playerFailures?.play ?? [])];
+    player.pauseFailures = [...(options.playerFailures?.pause ?? [])];
     const spotifyCatalog = new FakeSpotifyCatalogService();
     spotifyCatalog.configured = options.spotifyConfigured ?? Boolean(config.spotifyClientId && config.spotifyClientSecret);
     Object.entries(options.spotifySearchResults ?? {}).forEach(([query, tracks]) => {
@@ -636,6 +687,80 @@ describe("PlayerService history attribution", () => {
     expect(state.selectedVoiceChannelId).toBe("voice-2");
   });
 
+  it("retries transient restore-time Lavalink readiness failures without a fixed restore sleep", async () => {
+    const { service, lavalink } = await createService({
+      connected: false,
+      snapshot: {
+        guildId: "guild-1",
+        selectedVoiceChannelId: "voice-1",
+        connected: true,
+        paused: false,
+        volume: 55,
+        current: createTrackSummary(),
+        currentPositionMs: 42_000,
+        queue: [],
+        updatedAt: "2026-04-07T00:00:00.000Z",
+      },
+      playerFailures: {
+        connect: [new Error("Player is not ready yet.")],
+      },
+    });
+
+    const state = await service.getState();
+    const player = lavalink.getPlayer("guild-1");
+
+    expect(lavalink.waitForNodeConnectionCalls).toBe(1);
+    expect(player?.connectCalls).toBe(2);
+    expect(player?.playCalls).toBe(1);
+    expect(player?.position).toBe(42_000);
+    expect(state.connected).toBe(true);
+    expect(state.current?.title).toBe("Restored Song");
+    expect(state.lastError).toBeNull();
+  });
+
+  it("skips restore cleanly after retry exhaustion and remains usable", async () => {
+    const { service, lavalink } = await createService({
+      connected: false,
+      snapshot: {
+        guildId: "guild-1",
+        selectedVoiceChannelId: "voice-1",
+        connected: true,
+        paused: false,
+        volume: 55,
+        current: createTrackSummary(),
+        currentPositionMs: 12_000,
+        queue: [],
+        updatedAt: "2026-04-07T00:00:00.000Z",
+      },
+      playerFailures: {
+        connect: [
+          new Error("Player is not ready yet."),
+          new Error("Player is not ready yet."),
+          new Error("Player is not ready yet."),
+          new Error("Player is not ready yet."),
+        ],
+      },
+    });
+
+    const state = await service.getState();
+    const persistedSnapshot = playerStore?.loadSnapshot("guild-1");
+
+    expect(state.connected).toBe(false);
+    expect(state.playing).toBe(false);
+    expect(state.paused).toBe(false);
+    expect(state.lastError).toBe("Player is not ready yet.");
+    expect(persistedSnapshot?.connected).toBe(false);
+    expect(persistedSnapshot?.current?.title).toBe("Restored Song");
+    expect(lavalink.getPlayer("guild-1")?.connectCalls).toBe(4);
+
+    const reconnectState = await service.connect("voice-1");
+
+    expect(reconnectState.connected).toBe(true);
+    expect(reconnectState.current?.title).toBe("Restored Song");
+    expect(reconnectState.lastError).toBeNull();
+    expect(lavalink.getPlayer("guild-1")?.playCalls).toBe(1);
+  });
+
   it("limits discoverable voice channels to the configured guild voice lock", async () => {
     const { service, lavalink } = await createService({
       connected: false,
@@ -809,6 +934,83 @@ describe("PlayerService history attribution", () => {
     expect(state.queue[0]?.autoplaySeedTrackId).toBe("track-1");
   });
 
+  it("does not rebuild autoplay in the background after skipping onto an already buffered autoplay track", async () => {
+    const seedTrack = createSpotifyTrack("spotify-track-1");
+    const autoplayTwo = createSpotifyTrack("spotify-track-2", {
+      name: "Second Song",
+      artists: [{ id: "artist-2", name: "Second Artist" }],
+      albumId: "album-2",
+      albumName: "Album Two",
+    });
+    const autoplayThree = createSpotifyTrack("spotify-track-3", {
+      name: "Third Song",
+      artists: [{ id: "artist-3", name: "Third Artist" }],
+      albumId: "album-3",
+      albumName: "Album Three",
+    });
+    const autoplayFour = createSpotifyTrack("spotify-track-4", {
+      name: "Fourth Song",
+      artists: [{ id: "artist-4", name: "Fourth Artist" }],
+      albumId: "album-4",
+      albumName: "Album Four",
+    });
+    const { service, lavalink, spotifyCatalog } = await createService({
+      guildSettings: {
+        autoplayEnabled: "true",
+      },
+      spotifySearchResults: {
+        "Song Title Artist Name": [seedTrack, autoplayTwo, autoplayThree, autoplayFour],
+        "Artist Name": [autoplayTwo, autoplayThree, autoplayFour],
+        "Song Title": [autoplayThree, autoplayFour],
+      },
+      spotifyArtistAlbums: {
+        "artist-1": [],
+      },
+      rawSearchResults: {
+        "https://open.spotify.com/track/spotify-track-2": [
+          createRawTrack("spotify-two", {
+            identifier: "spotify-track-2",
+            title: "Second Song",
+            author: "Second Artist",
+            sourceName: "spotify",
+            uri: "https://open.spotify.com/track/spotify-track-2",
+          }),
+        ],
+        "https://open.spotify.com/track/spotify-track-3": [
+          createRawTrack("spotify-three", {
+            identifier: "spotify-track-3",
+            title: "Third Song",
+            author: "Third Artist",
+            sourceName: "spotify",
+            uri: "https://open.spotify.com/track/spotify-track-3",
+          }),
+        ],
+        "https://open.spotify.com/track/spotify-track-4": [
+          createRawTrack("spotify-four", {
+            identifier: "spotify-track-4",
+            title: "Fourth Song",
+            author: "Fourth Artist",
+            sourceName: "spotify",
+            uri: "https://open.spotify.com/track/spotify-track-4",
+          }),
+        ],
+      },
+    });
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(250);
+
+    const searchCallsBeforeSkip = [...spotifyCatalog.searchCalls];
+    const rawCallsBeforeSkip = lavalink.rawSearchCalls.map((call) => call.query);
+
+    await service.skip();
+    await delay(250);
+
+    expect(spotifyCatalog.searchCalls).toEqual(searchCallsBeforeSkip);
+    expect(lavalink.rawSearchCalls.map((call) => call.query)).toEqual(rawCallsBeforeSkip);
+  });
+
   it("keeps manual queue items ahead of the autoplay tail after a user enqueue", async () => {
     const seedTrack = createSpotifyTrack("spotify-track-1");
     const autoplayTwo = createSpotifyTrack("spotify-track-2", {
@@ -882,6 +1084,34 @@ describe("PlayerService history attribution", () => {
     expect(state.queue[0]?.queueSource).toBe("manual");
     expect(state.queue[0]?.requestedByUserId).toBe("user-b");
     expect(state.queue.slice(1).every((track) => track.queueSource === "autoplay")).toBe(true);
+  });
+
+  it("queues playlist selections as one manual batch without appending autoplay during a long queue", async () => {
+    const { service, spotifyCatalog } = await createService({
+      guildSettings: {
+        autoplayEnabled: "true",
+      },
+    });
+
+    const result = await service.enqueueMany(
+      ["encoded-track-1", "encoded-track-2", "encoded-track-3", "encoded-track-4", "encoded-track-5", "encoded-track-6"],
+      undefined,
+      { userId: "user-a", username: "Alice", avatar: null },
+    );
+
+    expect(result.queuedTracks).toBe(6);
+    expect(result.warnings).toEqual([]);
+    expect(result.startedPlaying).toBe(true);
+    expect(result.state.current?.encodedTrack).toBe("encoded-track-1");
+    expect(result.state.queue.map((track) => track.encodedTrack)).toEqual([
+      "encoded-track-2",
+      "encoded-track-3",
+      "encoded-track-4",
+      "encoded-track-5",
+      "encoded-track-6",
+    ]);
+    expect(result.state.queue.every((track) => track.queueSource === "manual")).toBe(true);
+    expect(spotifyCatalog.searchCalls).toEqual([]);
   });
 
   it("resolves a non-Spotify seed through normalized Spotify search", async () => {
@@ -1437,6 +1667,87 @@ describe("PlayerService history attribution", () => {
     expect(state.playing).toBe(false);
   });
 
+  it("clears the upcoming queue while keeping the current track playing", async () => {
+    const { service } = await createService();
+    const internal = service as unknown as {
+      current: {
+        encodedTrack: string;
+        identifier: string | null;
+        title: string;
+        author: string;
+        durationMs: number;
+        uri: string | null;
+        artworkUrl: string | null;
+        sourceName: string | null;
+        isStream: boolean;
+      } | null;
+      queue: Array<{
+        encodedTrack: string;
+        identifier: string | null;
+        title: string;
+        author: string;
+        durationMs: number;
+        uri: string | null;
+        artworkUrl: string | null;
+        sourceName: string | null;
+        isStream: boolean;
+        queueSource?: "manual" | "autoplay" | null;
+      }>;
+      connected: boolean;
+      playing: boolean;
+      paused: boolean;
+    };
+
+    internal.connected = true;
+    internal.playing = true;
+    internal.paused = false;
+    internal.current = {
+      encodedTrack: "active-track",
+      identifier: "active-track",
+      title: "Current Track",
+      author: "Artist Name",
+      durationMs: 180_000,
+      uri: "https://example.com/current-track",
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    internal.queue = [
+      {
+        encodedTrack: "queued-manual",
+        identifier: "queued-manual",
+        title: "Queued Manual",
+        author: "Artist Name",
+        durationMs: 180_000,
+        uri: "https://example.com/queued-manual",
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+        queueSource: "manual",
+      },
+      {
+        encodedTrack: "queued-autoplay",
+        identifier: "queued-autoplay",
+        title: "Queued Autoplay",
+        author: "Artist Name",
+        durationMs: 180_000,
+        uri: "https://example.com/queued-autoplay",
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+        queueSource: "autoplay",
+      },
+    ];
+
+    const response = await service.clearQueue();
+
+    expect(response.current?.encodedTrack).toBe("active-track");
+    expect(response.queue).toEqual([]);
+    expect(response.playing).toBe(true);
+    expect(response.connected).toBe(true);
+    expect((service as unknown as { queue: unknown[] }).queue).toEqual([]);
+  });
+
   it("stops cleanly when the autoplay owner leaves the active voice channel", async () => {
     const { service, lavalink } = await createService({
       guildSettings: {
@@ -1500,6 +1811,83 @@ describe("PlayerService history attribution", () => {
     expect(state.current?.identifier).toBe("spotify-track-2");
     expect(spotifyCatalog.searchCalls).toEqual(["Song Title Artist Name", "Song Title Artist Name", "Artist Name", "Song Title"]);
     expect(lavalink.rawSearchCalls.map((call) => call.query)).toEqual(["https://open.spotify.com/track/spotify-track-2"]);
+  });
+
+  it("jumps straight to an already queued autoplay track when skip is pressed", async () => {
+    const seedTrack = createSpotifyTrack("spotify-track-1");
+    const autoplayTwo = createSpotifyTrack("spotify-track-2", {
+      name: "Second Song",
+      artists: [{ id: "artist-2", name: "Second Artist" }],
+      albumId: "album-2",
+      albumName: "Album Two",
+    });
+    const autoplayThree = createSpotifyTrack("spotify-track-3", {
+      name: "Third Song",
+      artists: [{ id: "artist-3", name: "Third Artist" }],
+      albumId: "album-3",
+      albumName: "Album Three",
+    });
+    const autoplayFour = createSpotifyTrack("spotify-track-4", {
+      name: "Fourth Song",
+      artists: [{ id: "artist-4", name: "Fourth Artist" }],
+      albumId: "album-4",
+      albumName: "Album Four",
+    });
+    const { service, lavalink } = await createService({
+      guildSettings: {
+        autoplayEnabled: "true",
+      },
+      spotifySearchResults: {
+        "Song Title Artist Name": [seedTrack, autoplayTwo, autoplayThree, autoplayFour],
+        "Artist Name": [autoplayTwo, autoplayThree, autoplayFour],
+        "Song Title": [autoplayThree, autoplayFour],
+      },
+      spotifyArtistAlbums: {
+        "artist-1": [],
+      },
+      rawSearchResults: {
+        "https://open.spotify.com/track/spotify-track-2": [
+          createRawTrack("spotify-two", {
+            identifier: "spotify-track-2",
+            title: "Second Song",
+            author: "Second Artist",
+            sourceName: "spotify",
+            uri: "https://open.spotify.com/track/spotify-track-2",
+          }),
+        ],
+        "https://open.spotify.com/track/spotify-track-3": [
+          createRawTrack("spotify-three", {
+            identifier: "spotify-track-3",
+            title: "Third Song",
+            author: "Third Artist",
+            sourceName: "spotify",
+            uri: "https://open.spotify.com/track/spotify-track-3",
+          }),
+        ],
+        "https://open.spotify.com/track/spotify-track-4": [
+          createRawTrack("spotify-four", {
+            identifier: "spotify-track-4",
+            title: "Fourth Song",
+            author: "Fourth Artist",
+            sourceName: "spotify",
+            uri: "https://open.spotify.com/track/spotify-track-4",
+          }),
+        ],
+      },
+    });
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(250);
+
+    const player = lavalink.getPlayer("guild-1");
+    expect(player?.playCalls).toBe(1);
+
+    const state = await service.skip();
+
+    expect(state.current?.identifier).toBe("spotify-track-2");
+    expect(player?.stopCalls).toBe(0);
+    expect(player?.playCalls).toBe(2);
   });
 
   it("disables autoplay gracefully when Spotify credentials are missing", async () => {
@@ -1603,6 +1991,32 @@ describe("PlayerService history attribution", () => {
     expect(state.lastError).toBeNull();
     expect(spotifyCatalog.searchCalls[0]).toBe("Song Title Artist Name");
     expect(lavalink.rawSearchCalls).toEqual([]);
+  });
+
+  it("backs off autoplay after Spotify rate limiting instead of retrying immediately", async () => {
+    const { service, spotifyCatalog } = await createService({
+      guildSettings: {
+        autoplayEnabled: "true",
+      },
+      spotifySearchErrors: {
+        "Restored Song Restored Artist": new Error(
+          "Spotify API request failed with status 429 for /search?q=Restored+Song+Restored+Artist&type=track&limit=8&market=US.",
+        ),
+      },
+    });
+
+    const internal = service as unknown as {
+      buildAutoplayRecommendations: (options?: { seedTrackOverride?: TrackSummary | null }) => Promise<TrackSummary[]>;
+      autoplayRateLimitedUntil: number;
+    };
+    const seedTrack = createTrackSummary();
+
+    await internal.buildAutoplayRecommendations({ seedTrackOverride: seedTrack });
+    expect(spotifyCatalog.searchCalls).toEqual(["Restored Song Restored Artist"]);
+    expect(internal.autoplayRateLimitedUntil).toBeGreaterThan(Date.now());
+
+    await internal.buildAutoplayRecommendations({ seedTrackOverride: seedTrack });
+    expect(spotifyCatalog.searchCalls).toEqual(["Restored Song Restored Artist"]);
   });
 
   it("loads the persisted last-bound text channel and uses it for announcements", async () => {

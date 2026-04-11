@@ -1,0 +1,338 @@
+:root {
+  --bg-primary: #121212;
+  --bg-secondary: rgba(255, 255, 255, 0.03);
+  --text-main: #ffffff;
+  --text-muted: #b3b3b3;
+  --accent: #43d9bd;
+  --accent-hover: #5bebc3;
+  --danger: #ff6b6b;
+  --danger-bg: rgba(255, 107, 107, 0.15);
+  --font-family: 'Outfit', sans-serif;
+
+  --panel-border: rgba(255, 255, 255, 0.08);
+  --glass-bg: rgba(30, 30, 30, 0.4);
+  --glass-strong-bg: rgba(18, 18, 18, 0.85);
+  --player-bar-height: 90px;
+  --safe-bottom: calc(var(--player-bar-height) + env(safe-area-inset-bottom, 0px));
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-family);
+  color: var(--text-main);
+  background:
+    radial-gradient(circle at 15% 50%, rgba(67, 217, 189, 0.08), transparent 30%),
+    radial-gradient(circle at 85% 30%, rgba(138, 43, 226, 0.08), transparent 30%),
+    var(--bg-primary);
+  background-attachment: fixed;
+  overflow: hidden;
+}
+
+a { text-decoration: none; color: inherit; }
+ul, li { list-style: none; margin: 0; padding: 0; }
+h1, h2, h3, p { margin: 0; }
+
+.truncate {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Glass Panels */
+.glass-panel {
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+}
+.glass-panel-soft {
+  background: rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-right: 1px solid var(--panel-border);
+}
+.glass-panel-strong {
+  background: var(--glass-strong-bg);
+  backdrop-filter: blur(40px);
+  -webkit-backdrop-filter: blur(40px);
+  border-top: 1px solid var(--panel-border);
+}
+
+/* ── Login Overlay ──────────────────────────────────────────────────── */
+.login-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  background:
+    radial-gradient(circle at 30% 40%, rgba(67, 217, 189, 0.12), transparent 40%),
+    radial-gradient(circle at 70% 60%, rgba(138, 43, 226, 0.12), transparent 40%),
+    var(--bg-primary);
+}
+
+.login-card {
+  padding: 48px 40px;
+  border-radius: 20px;
+  text-align: center;
+  max-width: 400px;
+  width: 100%;
+  animation: fadeUp 0.5s ease;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.login-brand h1 {
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.login-subtitle {
+  color: var(--text-muted);
+  margin-bottom: 32px;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.login-status {
+  margin: -12px 0 24px;
+  min-height: 1.5em;
+  color: #ff9a9a;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.discord-login-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 14px 32px;
+  background: #5865F2;
+  color: #fff;
+  font-family: var(--font-family);
+  font-size: 1rem;
+  font-weight: 600;
+  border: none;
+  border-radius: 30px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 20px rgba(88, 101, 242, 0.3);
+}
+
+.discord-login-btn:hover {
+  background: #4752C4;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 24px rgba(88, 101, 242, 0.5);
+}
+
+.discord-login-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* ── Modal ──────────────────────────────────────────────────────────── */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(8, 8, 10, 0.68);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  z-index: 1200;
+}
+
+.modal-card {
+  width: min(560px, 100%);
+  padding: 24px;
+  border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: fadeUp 0.2s ease;
+}
+
+.modal-header,
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.modal-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.modal-subtitle {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+.modal-close-btn,
+.ghost-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.1);
+  color: var(--text-main);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.modal-close-btn {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.modal-close-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.modal-close-btn:hover,
+.ghost-btn:hover {
+  background: rgba(255,255,255,0.12);
+  border-color: rgba(255,255,255,0.16);
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.playlist-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.playlist-picker-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.playlist-picker-list {
+  display: grid;
+  gap: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.playlist-picker-item {
+  width: 100%;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.playlist-picker-item:hover {
+  background: rgba(255,255,255,0.08);
+  border-color: rgba(67,217,189,0.35);
+  transform: translateY(-1px);
+}
+
+.playlist-picker-item-name {
+  display: block;
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+
+.playlist-picker-item-meta {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.playlist-picker-empty {
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(255,255,255,0.04);
+  border: 1px dashed rgba(255,255,255,0.12);
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.playlist-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.playlist-create-row {
+  display: flex;
+  gap: 12px;
+}
+
+.playlist-create-row input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px;
+  color: var(--text-main);
+  font-family: var(--font-family);
+  font-size: 0.95rem;
+  padding: 12px 14px;
+  outline: none;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.playlist-create-row input:focus {
+  border-color: rgba(67,217,189,0.5);
+  background: rgba(255,255,255,0.08);
+}
+
+.modal-status {
+  min-height: 20px;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.modal-status.error {
+  color: #ff9f9f;
+}
+
+.ghost-btn {
+  padding: 10px 18px;
+  font-family: var(--font-family);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+

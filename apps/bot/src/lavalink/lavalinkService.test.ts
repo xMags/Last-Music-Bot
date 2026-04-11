@@ -36,6 +36,7 @@ function createConfig(): RuntimeConfig {
   return {
     nodeEnv: "test",
     discordToken: "token",
+    proxyMode: "direct",
     configuredDiscordClientId: null,
     discordClientId: "client-id",
     configuredGuildId: null,
@@ -53,6 +54,8 @@ function createConfig(): RuntimeConfig {
     sqlitePath: "C:\\temp\\player.db",
     librarySqlitePath: "C:\\temp\\library.db",
     discordClientSecret: "discord-client-secret",
+    sessionSigningKey: "test-session-signing-key",
+    dataEncryptionKey: "test-data-encryption-key",
     jwtSecret: "test-jwt-secret",
     dashboardPath: "C:\\temp\\dashboard",
     resumeTimeoutMs: 300_000,

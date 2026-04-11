@@ -89,6 +89,13 @@ export type GuildPlayerState = {
   updatedAt: string;
 };
 
+export type BatchEnqueueResult = {
+  state: PlayerStateResponse;
+  queuedTracks: number;
+  warnings: string[];
+  startedPlaying: boolean;
+};
+
 export type HealthResponse = {
   ok: boolean;
   timestamp: string;
@@ -116,10 +123,12 @@ export interface MusicController {
   connect(voiceChannelId: string, guildId?: string): Promise<PlayerStateResponse>;
   disconnect(guildId?: string): Promise<PlayerStateResponse>;
   enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse>;
+  enqueueMany(encodedTracks: string[], guildId?: string, actor?: QueueActor): Promise<BatchEnqueueResult>;
   pause(guildId?: string): Promise<PlayerStateResponse>;
   resume(guildId?: string): Promise<PlayerStateResponse>;
   skip(guildId?: string): Promise<PlayerStateResponse>;
   stop(guildId?: string): Promise<PlayerStateResponse>;
+  clearQueue(guildId?: string): Promise<PlayerStateResponse>;
   setVolume(volume: number, guildId?: string): Promise<PlayerStateResponse>;
   removeQueueItem(index: number, guildId?: string): Promise<PlayerStateResponse>;
   moveQueueItemUp(index: number, guildId?: string): Promise<PlayerStateResponse>;
