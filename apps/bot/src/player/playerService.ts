@@ -68,6 +68,8 @@ import { buildRecommendationTrackKey } from "../store/libraryStore";
 import { PlayerStore } from "../store/playerStore";
 import type { LibraryStore } from "../store/libraryStore";
 import { fetchGuildTextChannel } from "./guildTextChannel";
+import { VoiceIdleMonitor } from "./voiceIdleMonitor";
+import { postVoiceIdleLeaveNotice } from "./voiceIdleNotice";
 import type {
   BatchEnqueueResult,
   HealthResponse,
@@ -95,6 +97,15 @@ type ResolvedVoiceChannel = {
  * reported when the player is torn down, where advancing is meaningless too.
  */
 const SELF_INFLICTED_TRACK_END_REASONS = new Set(["replaced", "cleanup"]);
+
+/**
+ * How recent a saved "connected" session must be for a restart to rejoin it.
+ * A playing session saves its position every few seconds, so a live one is
+ * seconds old; this window covers a restart or a host reboot. An older record
+ * is a session that ended without its flag being cleared, and rejoining it
+ * would drop the bot into a channel, maybe resuming an old song, unasked.
+ */
+const RESTORE_MAX_SNAPSHOT_AGE_MS = 30 * 60 * 1000;
 
 /** Shown in Discord and the dashboard when a song fails; the cause is only logged. */
 const TRACK_SKIPPED_TEXT = "A song couldn't be played, so it was skipped.";
@@ -130,6 +141,8 @@ export class PlayerService implements MusicController {
   private operationChain: Promise<void> = Promise.resolve();
   private lastPersistAt = 0;
   private ignoreNextTrackEnd = false;
+  /** Leaves the voice channel once nobody has been listening for a while. */
+  private readonly idleMonitor: VoiceIdleMonitor;
   /** Songs that failed to play in a row; reset once a song produces audio. */
   private consecutivePlaybackFailures = 0;
   private ignoreNextTrackEndTimer: NodeJS.Timeout | null = null;
@@ -156,6 +169,12 @@ export class PlayerService implements MusicController {
     private readonly log: Logger,
   ) {
     this.activeGuildId = guildId;
+    this.idleMonitor = new VoiceIdleMonitor({
+      guildId,
+      countListeners: () => this.countListenersInSelectedChannel(),
+      onIdle: () => this.leaveIdleVoiceChannel(),
+      log: this.log,
+    });
     this.autoplayRecommendationService = new AutoplayRecommendationService(
       this.libraryStore,
       this.spotifyCatalog,
@@ -183,6 +202,8 @@ export class PlayerService implements MusicController {
       await this.applyIdlePreferences(this.activeGuildId);
     }
     await this.restorePlayerState();
+    // A restore can rejoin a channel everyone has since left.
+    this.idleMonitor.evaluate();
   }
 
   async getHealth(): Promise<HealthResponse> {
@@ -245,7 +266,7 @@ export class PlayerService implements MusicController {
 
   async connect(voiceChannelId: string): Promise<PlayerStateResponse> {
     await this.initialize();
-    return this.runExclusive(async () => {
+    const state = await this.runExclusive(async () => {
       const resolved = await this.requireAllowedVoiceChannel(voiceChannelId);
       const targetGuildId = resolved.guild.id;
 
@@ -292,35 +313,107 @@ export class PlayerService implements MusicController {
 
       return this.buildStateResponse();
     });
+    // The bot can be sent to a channel nobody is in.
+    this.idleMonitor.evaluate();
+    return state;
+  }
+
+  /** Called on every voice state change in this server. */
+  handleVoiceStateChange(): void {
+    this.idleMonitor.evaluate();
+  }
+
+  /**
+   * People in the bot's voice channel, not counting bots. Read from voice
+   * states rather than `channel.members`: after a restart the gateway sends
+   * voice states without member objects, and `channel.members` would skip
+   * those people and report an empty channel. A voice state whose member is
+   * unknown counts as a listener, so the bot errs toward staying.
+   */
+  private countListenersInSelectedChannel(): number | null {
+    if (!this.connected || !this.selectedVoiceChannelId) {
+      return null;
+    }
+
+    const voiceStates = this.guilds.get(this.activeGuildId)?.voiceStates?.cache;
+    if (!voiceStates) {
+      return null;
+    }
+
+    const botUserId = this.discordClient.user?.id ?? null;
+    let listeners = 0;
+    for (const voiceState of voiceStates.values()) {
+      if (voiceState.channelId !== this.selectedVoiceChannelId || voiceState.id === botUserId) {
+        continue;
+      }
+      if (voiceState.member?.user.bot) {
+        continue;
+      }
+      listeners += 1;
+    }
+    return listeners;
+  }
+
+  /** Leaves after the idle countdown, then says why in the server's text channel. */
+  private async leaveIdleVoiceChannel(): Promise<void> {
+    const leftChannelId = await this.runExclusive(async () => {
+      // Someone may have joined while this waited for the lock.
+      const voiceChannelId = this.selectedVoiceChannelId;
+      if (!voiceChannelId || this.countListenersInSelectedChannel() !== 0) {
+        return null;
+      }
+
+      await this.disconnectInExclusive("left an empty voice channel");
+      return voiceChannelId;
+    });
+    if (!leftChannelId) {
+      return;
+    }
+
+    this.log.info("Left an empty voice channel after the idle timeout.", {
+      guildId: this.activeGuildId,
+      voiceChannelId: leftChannelId,
+    });
+    await postVoiceIdleLeaveNotice({
+      discordClient: this.discordClient,
+      guildId: this.activeGuildId,
+      textChannelId: this.boundTextChannelId ?? this.getGuildLastBoundTextChannelId(this.activeGuildId),
+      voiceChannelId: leftChannelId,
+      log: this.log,
+    });
   }
 
   async disconnect(): Promise<PlayerStateResponse> {
     await this.initialize();
-    return this.runExclusive(async () => {
-      const guildId = this.activeGuildId;
-      const player = this.lavalink.getPlayer(guildId);
+    return this.runExclusive(() => this.disconnectInExclusive("dashboard disconnect"));
+  }
 
-      this.armIgnoreTrackEnd();
-      this.connected = false;
-      this.playing = false;
-      this.paused = false;
-      this.current = null;
-      this.currentPositionMs = 0;
-      this.queue = [];
-      this.pendingHistoryTrackEncoded = null;
-      this.lastError = null;
-      this.resetAutoplaySession();
+  /** The body of a disconnect; the caller must hold the player lock. */
+  private async disconnectInExclusive(reason: string): Promise<PlayerStateResponse> {
+    this.idleMonitor.cancel();
+    const guildId = this.activeGuildId;
+    const player = this.lavalink.getPlayer(guildId);
 
-      if (player) {
-        await player.stopPlaying(true, false);
-        await player.destroy("dashboard disconnect");
-        this.lavalink.destroyPlayer(guildId);
-      }
+    this.armIgnoreTrackEnd();
+    this.connected = false;
+    this.playing = false;
+    this.paused = false;
+    this.current = null;
+    this.currentPositionMs = 0;
+    this.queue = [];
+    this.pendingHistoryTrackEncoded = null;
+    this.lastError = null;
+    this.resetAutoplaySession();
 
-      await this.applyIdlePreferences(guildId);
-      await this.persistSnapshot();
-      return this.buildStateResponse();
-    });
+    if (player) {
+      await player.stopPlaying(true, false);
+      await player.destroy(reason);
+      this.lavalink.destroyPlayer(guildId);
+    }
+
+    await this.applyIdlePreferences(guildId);
+    await this.persistSnapshot();
+    return this.buildStateResponse();
   }
 
   async enqueue(encodedTrack: string, _guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
@@ -750,6 +843,7 @@ export class PlayerService implements MusicController {
         this.queue = [];
         this.pendingHistoryTrackEncoded = null;
         this.resetAutoplaySession();
+        this.idleMonitor.cancel();
         await this.applyIdlePreferences(player.guildId);
         await this.persistSnapshot();
       });
@@ -760,6 +854,12 @@ export class PlayerService implements MusicController {
     const snapshot = this.store.loadSnapshot(this.activeGuildId);
 
     if (!snapshot || !snapshot.connected || !snapshot.selectedVoiceChannelId) {
+      return;
+    }
+
+    const savedAt = Date.parse(snapshot.updatedAt);
+    if (!Number.isFinite(savedAt) || Date.now() - savedAt > RESTORE_MAX_SNAPSHOT_AGE_MS) {
+      await this.expireStaleSession(snapshot.updatedAt);
       return;
     }
 
@@ -840,6 +940,22 @@ export class PlayerService implements MusicController {
     } catch (error) {
       await this.skipRestore(formatErrorMessage(error), "Skipping restore after restore-time player actions failed.");
     }
+  }
+
+  /**
+   * Marks an old "connected" record as disconnected instead of rejoining. The
+   * song and queue are kept, so an explicit connect still picks up where it
+   * left off; no error is shown, because nothing failed.
+   */
+  private async expireStaleSession(savedAt: string): Promise<void> {
+    this.connected = false;
+    this.playing = false;
+    this.paused = false;
+    this.log.info("Not rejoining a voice session saved too long ago.", {
+      guildId: this.activeGuildId,
+      savedAt,
+    });
+    await this.persistSnapshot();
   }
 
   private isRetryableRestoreError(error: unknown): boolean {

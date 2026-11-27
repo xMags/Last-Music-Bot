@@ -215,6 +215,16 @@ export class PlayerStore {
     };
   }
 
+  /** Servers whose saved session was still in a voice channel when it was last saved. */
+  listConnectedGuildIds(): string[] {
+    const rows = this.db
+      .prepare(
+        "SELECT guild_id FROM player_state WHERE connected = 1 AND selected_voice_channel_id IS NOT NULL ORDER BY guild_id",
+      )
+      .all() as Array<{ guild_id: string }>;
+    return rows.map((row) => row.guild_id);
+  }
+
   loadMostRecentSnapshot(): PersistedSnapshot | null {
     const row = this.db
       .prepare("SELECT guild_id FROM player_state ORDER BY updated_at DESC LIMIT 1")

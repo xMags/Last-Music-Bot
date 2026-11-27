@@ -52,6 +52,29 @@ export class PlayerManager {
     return service;
   }
 
+  /**
+   * Creates the player for every server that was in voice when the bot last
+   * stopped, so each one rejoins on its own instead of waiting for someone to
+   * use that server. Each player decides whether its saved session is recent
+   * enough to rejoin. Returns the servers started.
+   */
+  restoreSavedSessions(): string[] {
+    const guildIds = this.store.listConnectedGuildIds()
+      .filter((guildId) => this.discordClient.guilds.cache.has(guildId));
+    for (const guildId of guildIds) {
+      this.getService(guildId);
+    }
+    return guildIds;
+  }
+
+  /**
+   * Someone joined, left or moved voice in this server. Only a server that
+   * already has a player can have the bot in voice, so none is created here.
+   */
+  handleVoiceStateUpdate(guildId: string): void {
+    this.services.get(guildId)?.handleVoiceStateChange();
+  }
+
   getDashboardFallbackGuild(): string {
     return this.config.guildId;
   }

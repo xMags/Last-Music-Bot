@@ -339,9 +339,16 @@ function createGuild(
     channel?.members.set(userId, { id: userId });
   });
 
+  const voiceStateCache = new Map(
+    Object.entries(memberVoiceChannelByUserId)
+      .filter(([, channelId]) => Boolean(channelId))
+      .map(([userId, channelId]) => [userId, { id: userId, channelId, member: { user: { bot: false } } }]),
+  );
+
   return {
     id: guildId,
     name: `Guild ${guildId}`,
+    voiceStates: { cache: voiceStateCache },
     channels: {
       cache: channelCache,
       async fetch() {
@@ -702,7 +709,7 @@ describe("PlayerService history attribution", () => {
         current: createTrackSummary(),
         currentPositionMs: 42_000,
         queue: [],
-        updatedAt: "2026-04-07T00:00:00.000Z",
+        updatedAt: new Date().toISOString(),
       },
       playerFailures: {
         connect: [new Error("Player is not ready yet.")],
@@ -733,7 +740,7 @@ describe("PlayerService history attribution", () => {
         current: createTrackSummary(),
         currentPositionMs: 12_000,
         queue: [],
-        updatedAt: "2026-04-07T00:00:00.000Z",
+        updatedAt: new Date().toISOString(),
       },
       playerFailures: {
         connect: [
@@ -762,6 +769,79 @@ describe("PlayerService history attribution", () => {
     expect(reconnectState.current?.title).toBe("Restored Song");
     expect(reconnectState.lastError).toBeNull();
     expect(lavalink.getPlayer("guild-1")?.playCalls).toBe(1);
+  });
+
+  it("does not rejoin a voice session saved more than 30 minutes ago", async () => {
+    const { service, lavalink } = await createService({
+      connected: false,
+      snapshot: {
+        guildId: "guild-1",
+        selectedVoiceChannelId: "voice-1",
+        connected: true,
+        paused: false,
+        volume: 55,
+        current: createTrackSummary(),
+        currentPositionMs: 12_000,
+        queue: [],
+        updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      },
+    });
+
+    const state = await service.getState();
+
+    expect(state.connected).toBe(false);
+    expect(state.lastError).toBeNull();
+    expect(state.current?.title).toBe("Restored Song");
+    expect(lavalink.getPlayer("guild-1")?.connectCalls).toBe(0);
+    expect(playerStore?.loadSnapshot("guild-1")?.connected).toBe(false);
+  });
+
+  it("counts only people in the bot's channel, ignoring bots", async () => {
+    const { service, discordClient } = await createService({
+      memberVoiceChannelByUserId: { "user-a": "voice-1", "user-b": "voice-2" },
+    });
+    const internal = service as unknown as { countListenersInSelectedChannel(): number | null };
+    const voiceStates = (discordClient.guilds.cache.get("guild-1") as any).voiceStates.cache as Map<string, any>;
+
+    expect(internal.countListenersInSelectedChannel()).toBe(1);
+
+    voiceStates.set("other-bot", { id: "other-bot", channelId: "voice-1", member: { user: { bot: true } } });
+    expect(internal.countListenersInSelectedChannel()).toBe(1);
+
+    voiceStates.delete("user-a");
+    expect(internal.countListenersInSelectedChannel()).toBe(0);
+  });
+
+  it("leaves an empty voice channel and says why in the server's text channel", async () => {
+    const sent: unknown[] = [];
+    const { service, discordClient } = await createService({
+      guildSettings: { lastBoundTextChannelId: "text-1" },
+      textChannels: [
+        {
+          id: "text-1",
+          sent,
+          async send(payload: unknown) {
+            sent.push(payload);
+            return payload;
+          },
+        },
+      ],
+    });
+    const internal = service as unknown as { leaveIdleVoiceChannel(): Promise<void> };
+    const voiceStates = (discordClient.guilds.cache.get("guild-1") as any).voiceStates.cache as Map<string, any>;
+
+    // Someone is still listening: stay.
+    await internal.leaveIdleVoiceChannel();
+    expect((await service.getState()).connected).toBe(true);
+    expect(sent).toHaveLength(0);
+
+    voiceStates.delete("user-a");
+    await internal.leaveIdleVoiceChannel();
+
+    expect((await service.getState()).connected).toBe(false);
+    expect(sent).toEqual([
+      { content: "Left <#voice-1> because nobody was listening for 10 minutes. Use /connect to bring me back." },
+    ]);
   });
 
   it("limits discoverable voice channels to the configured guild voice lock", async () => {

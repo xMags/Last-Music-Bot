@@ -57,6 +57,17 @@ async function main(): Promise<void> {
   const playerManager = new PlayerManager(discordClient, lavalink, store, libraryStore, spotifyCatalog, config, logger);
   await playerManager.initialize();
 
+  const restoringGuildIds = playerManager.restoreSavedSessions();
+  if (restoringGuildIds.length) {
+    logger.info("Restoring saved voice sessions.", { guildIds: restoringGuildIds });
+  }
+
+  // Drives the leave-when-alone countdown. A move fires once with both states
+  // in the same server, so the new state's server is enough.
+  discordClient.on("voiceStateUpdate", (_oldState, newState) => {
+    playerManager.handleVoiceStateUpdate(newState.guild.id);
+  });
+
   await registerCommands(discordClient, playerManager, logger);
 
   const app = createApp({
