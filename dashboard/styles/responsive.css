@@ -93,7 +93,6 @@
     grid-template-rows: auto minmax(0, 1fr);
   }
 
-  .mobile-nav-toggle { display: flex; }
 
   /* Left sidebar as a drawer for settings and status */
   .sidebar {
@@ -113,13 +112,17 @@
 
   .right-sidebar { width: min(360px, 100vw); }
 
-  /* Top bar: menu, avatar, queue on one row; server and search below */
+  /* Top bar: server and avatar on one row, search below. The tab bar reaches
+     every page and the full player opens the queue, so the menu and queue
+     buttons (still used on tablets) are not shown on phones. */
+  .mobile-nav-toggle,
+  .mobile-queue-toggle { display: none; }
   .topbar {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "menu server avatar queue"
-      "search search search search";
+      "server avatar"
+      "search search";
     padding: 14px 16px 6px;
     gap: 10px;
   }
@@ -138,8 +141,6 @@
     max-width: none;
   }
   .user-profile { grid-area: avatar; }
-  .mobile-nav-toggle { grid-area: menu; }
-  .mobile-queue-toggle { grid-area: queue; }
   .dropdown-username { display: none; }
 
   .scroll-area {
