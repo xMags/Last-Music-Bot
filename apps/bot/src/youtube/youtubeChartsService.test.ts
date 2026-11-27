@@ -113,6 +113,43 @@ describe("YouTubeChartsService", () => {
     expect(artists.map((artist) => artist.name)).toEqual(["A", "B", "C"]);
   });
 
+  it("gives each popular artist a cover of their own where one exists", async () => {
+    const songs = [
+      { author: "A, B", art: "duet" },
+      { author: "A", art: "a-solo" },
+      { author: "B", art: "b-solo" },
+      { author: "C, A", art: "c-duet" },
+      { author: "D, E", art: "d-e-duet" },
+    ];
+    const searchRaw = vi.fn().mockResolvedValue({
+      loadType: "playlist",
+      data: {
+        info: { name: "Chart" },
+        tracks: songs.map((song, index) => ({
+          encoded: `encoded-${index}`,
+          info: {
+            identifier: `id-${index}`,
+            title: `Song ${index}`,
+            author: song.author,
+            length: 200_000,
+            isStream: false,
+            artworkUrl: `https://i.ytimg.com/vi/${song.art}/hqdefault.jpg`,
+          },
+        })),
+      },
+    });
+    const service = new YouTubeChartsService({ searchRaw }, ["global"], log as any);
+
+    const artists = await service.getPopularArtists();
+    const covers = Object.fromEntries(artists.map((artist) => [artist.name, artist.artworkUrl]));
+
+    expect(covers.A).toContain("a-solo");
+    expect(covers.B).toContain("b-solo");
+    expect(covers.C).toContain("c-duet");
+    expect(covers.D).toContain("d-e-duet");
+    expect(covers.E).toBeNull();
+  });
+
   it("shares one load between page loads that arrive together", async () => {
     let resolve: (value: unknown) => void = () => undefined;
     const searchRaw = vi.fn().mockReturnValue(new Promise((done) => { resolve = done; }));

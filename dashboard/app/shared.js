@@ -157,6 +157,40 @@ export function getArtworkUrl(track) {
   return null;
 }
 
+// YouTube titles carry upload noise ("(Official Video)", "| Lyrical",
+// "#Video |", label credits after "|"). Cards show a cleaned title; the full
+// one stays in the tooltip and in everything that is stored or sent.
+// "(Official Video)", "[Lyrical]", "(4K Remastered)" and similar brackets.
+const TITLE_NOISE = /\s*[([][^)\]]*\b(?:official|lyric(?:s|al)?|video|audio|visuali[sz]er|hd|4k|full song|remaster(?:ed)?)\b[^)\]]*[)\]]/gi;
+// A whole "|"-separated part that is only a tag, such as "#Video" or "Lyrical".
+const NOISE_SEGMENT = /^#?\s*(?:video|lyrical|lyrics?|official(?: video| audio)?|audio|full video|new song)\s*$/i;
+// A trailing "Lyrical Video", "Official Audio", "Full Song" and the like.
+const TRAILING_NOISE = /\s+(?:full\s+)?(?:lyrical|lyrics?|official)\s+(?:video|audio|song)$/i;
+
+export function displayTitle(title) {
+  const original = String(title || "").trim();
+  if (!original) return original;
+  const segments = original.split(/\s+[|｜]\s+/).map((part) => part.trim()).filter(Boolean);
+  let cleaned = segments.find((part) => !NOISE_SEGMENT.test(part)) ?? original;
+  cleaned = cleaned
+    .replace(TITLE_NOISE, "")
+    .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, "$1")
+    .replace(/\s+-\s+(?:official|lyric(?:s|al)?)\b.*$/i, "")
+    .replace(TRAILING_NOISE, "")
+    .replace(/\s{2,}/g, " ")
+    // Separators left behind by a removed tag, as in "#Video - Song".
+    .replace(/^[\s\-–—|:·]+|[\s\-–—|:·]+$/g, "")
+    .trim();
+  return cleaned || original;
+}
+
+/** "Artist - Topic" and "ArtistVEVO" channels, shown as the artist. */
+export function displayArtist(author) {
+  const original = String(author || "").trim();
+  const cleaned = original.replace(/\s+-\s+topic$/i, "").replace(/vevo$/i, "").trim();
+  return cleaned || original;
+}
+
 export function createEmptyState(message, styleText = "") {
   const element = document.createElement("div");
   element.className = "empty-state";

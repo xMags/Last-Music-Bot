@@ -469,8 +469,9 @@ export function createPlaylistsDomain({
           row.insertBefore(createMusicNotePlaceholder("history-art", 24), row.querySelector(".history-info"));
         }
 
-        row.querySelector(".history-title").textContent = item.track.title;
-        row.querySelector(".history-meta").textContent = `${item.track.author} • ${helpers.formatDuration(item.track.durationMs)}`;
+        row.querySelector(".history-title").textContent = helpers.displayTitle(item.track.title);
+        row.querySelector(".history-title").title = item.track.title;
+        row.querySelector(".history-meta").textContent = `${helpers.displayArtist(item.track.author)} • ${helpers.formatDuration(item.track.durationMs)}`;
         row.querySelector(".history-time").textContent = helpers.timeAgo(item.addedAt);
 
         const likeButton = row.querySelector(".like-action-btn");
