@@ -436,6 +436,16 @@
                     <select class="settings-select" id="serverPageVoice"></select>
                   </div>
                   <div class="settings-row">
+                    <div class="settings-row-text">
+                      <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path></svg></span>
+                      <div><label class="settings-row-title" for="serverPageVolume">Volume</label><span class="settings-row-desc">How loud the bot plays right now</span></div>
+                    </div>
+                    <div class="settings-range-row">
+                      <input type="range" class="settings-range" id="serverPageVolume" min="0" max="100" step="1" value="100" />
+                      <output class="settings-value" id="serverPageVolumeValue" for="serverPageVolume">100%</output>
+                    </div>
+                  </div>
+                  <div class="settings-row">
                     <span class="settings-row-desc">Connect the bot to the channel above, or let it go.</span>
                     <button type="button" class="action-btn connect-btn" id="serverPageConnect">Connect</button>
                   </div>
@@ -736,6 +746,8 @@
 
       <!-- Right Sidebar Queue -->
       <aside class="right-sidebar glass-panel" id="rightSidebar">
+        <!-- Blurred artwork of the current song, fading out down the panel -->
+        <div class="panel-backdrop" id="panelBackdrop" aria-hidden="true"></div>
         <div class="panel-tabs" role="tablist" aria-label="Queue and lyrics">
           <button type="button" class="panel-tab active" role="tab" id="panelTabQueue" aria-selected="true" aria-controls="panelQueue" data-panel-tab="queue">Up Next</button>
           <button type="button" class="panel-tab" role="tab" id="panelTabLyrics" aria-selected="false" aria-controls="panelLyrics" data-panel-tab="lyrics" tabindex="-1">Lyrics</button>
@@ -745,13 +757,16 @@
           <section class="queue-now hidden" id="queueNow" aria-label="Now playing">
             <div class="queue-now-art" id="queueNowArt"></div>
             <div class="queue-now-info">
-              <span class="queue-now-label" id="queueNowLabel">Now playing</span>
+              <span class="queue-now-label"><span class="queue-now-bars" aria-hidden="true"><span></span><span></span><span></span></span><span id="queueNowLabel">Now playing</span></span>
               <h3 class="queue-now-title" id="queueNowTitle"></h3>
               <p class="queue-now-meta" id="queueNowMeta"></p>
             </div>
           </section>
           <div class="sidebar-header">
-            <h2>Up next</h2>
+            <div class="sidebar-header-text">
+              <h2>Up next</h2>
+              <span class="sidebar-header-meta" id="queueSummary"></span>
+            </div>
             <button type="button" class="sidebar-action-btn" id="clearQueueButton" title="Clear upcoming queue">
               Clear
             </button>

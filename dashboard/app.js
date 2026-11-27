@@ -43,6 +43,7 @@ import { createCollectionView } from "./app/collectionView.js";
 import { createBrowseView } from "./app/browseView.js";
 import { createServerView } from "./app/serverView.js";
 import { createLyricsPanel } from "./app/lyricsPanel.js";
+import { createAmbientBackdrop } from "./app/ambientBackdrop.js";
 
 restoreCachedTheme();
 
@@ -158,6 +159,7 @@ const elements = {
   trackRowTemplate: document.getElementById("trackRowTemplate"),
   userAvatar: document.getElementById("userAvatar"),
   voiceChannelSelect: document.getElementById("voiceChannelSelect"),
+  volumeSlider: document.getElementById("volumeSlider"),
   voiceDetail: document.getElementById("voiceDetail"),
   voiceStatus: document.getElementById("voiceStatus"),
 };
@@ -563,37 +565,26 @@ function renderGreeting(mixes = null) {
       : "What do you want to hear?";
     const firstMixTrack = mixes[0]?.tracks?.find((track) => getArtworkUrl(track));
     homeHeroFallbackArtwork = firstMixTrack ? getArtworkUrl(firstMixTrack) : null;
-    renderHomeHeroBackdrop();
+    renderArtworkBackdrops();
   }
 }
 
-// The hero's blurred backdrop: the current song's artwork, or else the first
-// mix's, so Home takes on the colours of what is playing.
+// Blurred artwork backdrops. The hero shows the current song's artwork, or
+// else the first mix's; the right panel shows the current song's only.
 let homeHeroNowPlayingArtwork = null;
 let homeHeroFallbackArtwork = null;
-let homeHeroShownArtwork;
+const homeHeroBackdrop = createAmbientBackdrop(
+  document.getElementById("homeHeroBackdrop"),
+  (url) => createArtworkImage(url, "ambient-backdrop-image", "eager"),
+);
+const panelBackdrop = createAmbientBackdrop(
+  document.getElementById("panelBackdrop"),
+  (url) => createArtworkImage(url, "ambient-backdrop-image", "eager"),
+);
 
-function renderHomeHeroBackdrop() {
-  const backdrop = document.getElementById("homeHeroBackdrop");
-  if (!backdrop) return;
-  const url = homeHeroNowPlayingArtwork || homeHeroFallbackArtwork || null;
-  if (url === homeHeroShownArtwork) return;
-  homeHeroShownArtwork = url;
-  if (!url) {
-    backdrop.replaceChildren();
-    backdrop.classList.remove("is-ready");
-    return;
-  }
-  const image = createArtworkImage(url, "home-hero-backdrop-image", "eager");
-  // Fade in only once loaded, so a slow image never flashes a broken frame.
-  image.addEventListener("load", () => {
-    if (homeHeroShownArtwork === url) backdrop.classList.add("is-ready");
-  }, { once: true });
-  image.addEventListener("error", () => {
-    if (homeHeroShownArtwork === url) backdrop.classList.remove("is-ready");
-  }, { once: true });
-  backdrop.classList.remove("is-ready");
-  backdrop.replaceChildren(image);
+function renderArtworkBackdrops() {
+  homeHeroBackdrop.show(homeHeroNowPlayingArtwork || homeHeroFallbackArtwork);
+  panelBackdrop.show(homeHeroNowPlayingArtwork);
 }
 
 function buildShelfCard(track, badge) {
@@ -823,12 +814,36 @@ function renderSearchResults(results, query = "") {
   }
 }
 
+/** "1 hr 4 min", "38 min" or "under a minute", for the queue's total length. */
+function formatTotalDuration(totalMs) {
+  const totalMinutes = Math.floor(totalMs / 60_000);
+  if (totalMinutes < 1) return "under a minute";
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (!hours) return `${minutes} min`;
+  return minutes ? `${hours} hr ${minutes} min` : `${hours} hr`;
+}
+
+/** "12 songs · 1 hr 4 min" beside the Up next heading; live streams add no length. */
+function renderQueueSummary(queue) {
+  const summary = document.getElementById("queueSummary");
+  if (!summary) return;
+  if (!queue.length) {
+    summary.textContent = "";
+    return;
+  }
+  const totalMs = queue.reduce((sum, track) => sum + (track.isStream ? 0 : Number(track.durationMs) || 0), 0);
+  const count = `${queue.length} song${queue.length === 1 ? "" : "s"}`;
+  summary.textContent = totalMs > 0 ? `${count} · ${formatTotalDuration(totalMs)}` : count;
+}
+
 function renderQueue(queue) {
   elements.queueList.replaceChildren();
+  renderQueueSummary(queue);
   if (!queue.length) {
     const emptyState = document.createElement("li");
-    emptyState.className = "empty-state";
-    emptyState.textContent = "Queue is empty. Add a track from search.";
+    emptyState.className = "empty-state queue-empty";
+    emptyState.textContent = "Nothing up next. Add songs from search or Home.";
     elements.queueList.append(emptyState);
     return;
   }
@@ -1209,12 +1224,14 @@ function renderQueueNow(payload) {
     queueNowArtworkUrl = undefined;
     queueNow.art.replaceChildren();
     homeHeroNowPlayingArtwork = null;
-    renderHomeHeroBackdrop();
+    renderArtworkBackdrops();
     return;
   }
 
   const isPlaying = payload.playing && !payload.paused;
   queueNow.label.textContent = !payload.connected ? "Loaded" : isPlaying ? "Now playing" : "Paused";
+  // The label's bars move only while sound is actually playing.
+  queueNow.root.classList.toggle("is-playing", Boolean(payload.connected && isPlaying));
   queueNow.title.textContent = displayTrack(current).title;
   queueNow.title.title = current.title;
   queueNow.meta.textContent = [displayTrack(current).artist, current.requestedByUsername ? `Added by ${current.requestedByUsername}` : ""]
@@ -1228,7 +1245,7 @@ function renderQueueNow(payload) {
       artworkUrl ? createArtworkImage(artworkUrl, "queue-now-image", "eager") : createMusicNotePlaceholder("queue-now-placeholder", 64),
     );
     homeHeroNowPlayingArtwork = artworkUrl || null;
-    renderHomeHeroBackdrop();
+    renderArtworkBackdrops();
   }
 }
 

@@ -1,5 +1,5 @@
 // The Server page ("Voice & Server"): which server this player controls, the
-// bot's voice status, the voice channel and Connect/Disconnect. It mirrors the
+// bot's voice status, the voice channel, volume and Connect/Disconnect. It mirrors the
 // player bar's own controls and forwards every change to them, so there is one
 // source of truth for the selection and one connect flow.
 
@@ -10,6 +10,17 @@ export function createServerView({ elements, callbacks }) {
   const status = document.getElementById("serverPageStatus");
   const statusDetail = document.getElementById("serverPageStatusDetail");
   const statusRow = document.getElementById("serverPageStatusRow");
+  const volume = document.getElementById("serverPageVolume");
+  const volumeValue = document.getElementById("serverPageVolumeValue");
+  // While the listener is dragging this slider, state updates must not pull
+  // it back; it counts as settled a moment after the last movement.
+  const VOLUME_SETTLE_MS = 800;
+  let volumeTouchedAt = -Infinity;
+
+  const showVolume = (value) => {
+    volume.value = String(value);
+    volumeValue.textContent = `${value}%`;
+  };
 
   const copyOptions = (from, to) => {
     to.replaceChildren(...[...from.options].map((option) => new Option(option.textContent, option.value)));
@@ -29,7 +40,21 @@ export function createServerView({ elements, callbacks }) {
     statusRow.classList.toggle("is-live", connected);
     status.textContent = connected ? (state?.current ? "Playing" : "Connected") : "Not in a voice channel";
     statusDetail.textContent = connected && channel ? `In ${channel.textContent}` : "Pick a channel below, then connect";
+
+    volume.disabled = elements.volumeSlider.disabled;
+    if (performance.now() - volumeTouchedAt > VOLUME_SETTLE_MS) {
+      showVolume(Number(elements.volumeSlider.value) || 0);
+    }
   }
+
+  // The player bar's slider owns the send (debounced, one request per pause in
+  // dragging), so this one only drives it.
+  volume.addEventListener("input", () => {
+    volumeTouchedAt = performance.now();
+    showVolume(Number(volume.value));
+    elements.volumeSlider.value = volume.value;
+    elements.volumeSlider.dispatchEvent(new Event("input"));
+  });
 
   serverSelect.addEventListener("change", () => {
     elements.serverSelect.value = serverSelect.value;
