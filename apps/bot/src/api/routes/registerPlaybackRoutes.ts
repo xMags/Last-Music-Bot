@@ -10,14 +10,16 @@ import {
   queueSchema,
   type AppRouteContext,
 } from "../createAppContext";
-import { buildArtistMixes, buildListeningStats } from "../../library/homeInsights";
+import { buildArtistMixes } from "../../library/homeInsights";
 import { HOME_MOODS } from "../../youtube/youtubeDiscoveryService";
 
 const artistMixQuerySchema = z.object({ name: z.string().trim().min(1).max(100) });
+const seekSchema = z.object({ positionMs: z.coerce.number().int().min(0).max(24 * 60 * 60 * 1000) });
+const volumeSchema = z.object({ volume: z.coerce.number().int().min(0).max(100) });
+const repeatSchema = z.object({ mode: z.enum(["off", "all", "one"], { message: "Repeat must be off, all or one." }) });
 
-// Mixes come from the last 90 days of plays; stats cover the last 7.
+// Mixes come from the last 90 days of plays.
 const MIX_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
-const STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function registerPlaybackRoutes(context: AppRouteContext): void {
   const {
@@ -282,6 +284,37 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     }),
   );
 
+  /** A player-bar action: audited, and only for members allowed to control playback. */
+  const controlRoute = (
+    route: string,
+    action: string,
+    run: (request: Parameters<Parameters<typeof asyncHandler>[0]>[0], guildId: string) => Promise<unknown>,
+  ) => {
+    app.post(
+      route,
+      beginAudit(`playback.${action}`, { route, action: `playback_${action}` }),
+      requireAuth,
+      requireGuildControlAccess,
+      asyncHandler(async (request, response) => {
+        const guildId = getEffectiveGuildId(request);
+        updateAuditEvent(request, {
+          actor: { userId: request.user!.userId, username: request.user!.username },
+          guildId,
+        });
+        response.json(await run(request, guildId));
+      }),
+    );
+  };
+
+  controlRoute("/api/previous", "previous", (_request, guildId) => controller.previous(guildId));
+  controlRoute("/api/queue/shuffle", "queue_shuffle", (_request, guildId) => controller.shuffleQueue(guildId));
+  controlRoute("/api/seek", "seek", (request, guildId) =>
+    controller.seek(seekSchema.parse(request.body).positionMs, guildId));
+  controlRoute("/api/volume", "volume", (request, guildId) =>
+    controller.setVolume(volumeSchema.parse(request.body).volume, guildId));
+  controlRoute("/api/repeat", "repeat", (request, guildId) =>
+    controller.setRepeatMode(repeatSchema.parse(request.body).mode, guildId));
+
   app.post(
     "/api/stop",
     beginAudit("playback.stop", {
@@ -407,7 +440,6 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
       const now = Date.now();
       const liked = libraryStore.getLikedTracks(userId);
       const recentPlays = libraryStore.getHistorySince(userId, new Date(now - MIX_WINDOW_MS).toISOString());
-      const weekStart = new Date(now - STATS_WINDOW_MS).toISOString();
 
       response.json({
         jumpBackIn: libraryStore.getRecentUniqueHistory(userId, 12),
@@ -417,7 +449,6 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
         recentlyLiked: liked.slice(0, 12).map((item) => ({ track: item.track, addedAt: item.addedAt })),
         likedCount: liked.length,
         mixes: buildArtistMixes(recentPlays, liked.map((item) => item.track)),
-        stats: buildListeningStats(recentPlays.filter((play) => play.playedAt >= weekStart)),
       });
     }),
   );

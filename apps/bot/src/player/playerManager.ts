@@ -12,6 +12,7 @@ import {
   HealthResponse,
   PlayerStateResponse,
   QueueActor,
+  RepeatMode,
   VoiceChannelSummary,
   VoiceChannelsResponse,
   TrackSummary,
@@ -113,6 +114,18 @@ export class PlayerManager {
   }
   async enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
     return this.getRef(guildId).enqueue(encodedTrack, undefined, actor);
+  }
+  async seek(positionMs: number, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).seek(positionMs);
+  }
+  async previous(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).previous();
+  }
+  async shuffleQueue(guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).shuffleQueue();
+  }
+  async setRepeatMode(mode: RepeatMode, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).setRepeatMode(mode);
   }
   async enqueueNext(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
     return this.getRef(guildId).enqueueNext(encodedTrack, undefined, actor);

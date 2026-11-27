@@ -79,6 +79,7 @@ import type {
   PersistedSnapshot,
   PlayerStateResponse,
   QueueActor,
+  RepeatMode,
   TrackSummary,
   VoiceChannelSummary,
 } from "../types";
@@ -107,6 +108,11 @@ const SELF_INFLICTED_TRACK_END_REASONS = new Set(["replaced", "cleanup"]);
  * would drop the bot into a channel, maybe resuming an old song, unasked.
  */
 const RESTORE_MAX_SNAPSHOT_AGE_MS = 30 * 60 * 1000;
+
+// Previous restarts the song once it is further in than this, like most players.
+const PREVIOUS_RESTARTS_AFTER_MS = 5_000;
+// How many started songs Previous can walk back through.
+const STARTED_TRACKS_LIMIT = 30;
 
 /** Shown in Discord and the dashboard when a song fails; the cause is only logged. */
 const TRACK_SKIPPED_TEXT = "A song couldn't be played, so it was skipped.";
@@ -153,6 +159,9 @@ export class PlayerService implements MusicController {
   private initializePromise: Promise<void> | null = null;
   private sessionId = randomUUID();
   private recentCompletedTracks: TrackSummary[] = [];
+  /** Songs that started, oldest first (capped); Previous walks back through them. */
+  private startedTracks: TrackSummary[] = [];
+  private repeatMode: RepeatMode = "off";
   private recentAcceptedAutoplayTracks: TrackSummary[] = [];
   private currentTrackStartedAt = 0;
   private lastAutoplayFailureKey: string | null = null;
@@ -264,6 +273,82 @@ export class PlayerService implements MusicController {
       }
 
       await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  /** Jumps to a point in the current song. */
+  async seek(positionMs: number, _guildId?: string): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer(true);
+      const current = this.current!;
+      if (current.isStream) {
+        throw new ConflictError("Live streams can't be skipped through.");
+      }
+      const target = Math.max(0, Math.min(Math.round(positionMs), Math.max(0, current.durationMs - 1_000)));
+      await player.seek(target);
+      this.currentPositionMs = target;
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  /**
+   * Goes back: to the start of the song when it is more than a few seconds in
+   * (as most players do), otherwise to the song that played before it. The
+   * song being left goes back to the front of the queue, so Next returns to it.
+   */
+  async previous(_guildId?: string): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer(true);
+      const current = this.current!;
+      const earlier = this.startedTracks.length >= 2 ? this.startedTracks[this.startedTracks.length - 2] : null;
+
+      if (this.getCurrentPositionMs() > PREVIOUS_RESTARTS_AFTER_MS || !earlier || current.isStream) {
+        if (current.isStream) {
+          throw new ConflictError("There is no earlier song to go back to.");
+        }
+        await player.seek(0);
+        this.currentPositionMs = 0;
+        await this.persistSnapshot();
+        return this.buildStateResponse();
+      }
+
+      // Drop the current entry so pressing again keeps walking back.
+      this.startedTracks.pop();
+      this.queue.unshift(cloneTrack(current));
+      this.armIgnoreTrackEnd();
+      this.pendingHistoryTrackEncoded = null;
+      await this.playTrack(cloneTrack(earlier), 0);
+      return this.buildStateResponse();
+    });
+  }
+
+  /** Shuffles the songs people queued once; radio songs stay at the end. */
+  async shuffleQueue(_guildId?: string): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const manual = this.getManualQueue();
+      if (manual.length < 2) {
+        throw new ConflictError("Add at least two songs to the queue to shuffle it.");
+      }
+      for (let index = manual.length - 1; index > 0; index -= 1) {
+        const other = Math.floor(Math.random() * (index + 1));
+        [manual[index], manual[other]] = [manual[other]!, manual[index]!];
+      }
+      this.queue = [...manual, ...this.getAutoplayQueue()];
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
+  /** "one" replays the current song, "all" sends each finished song to the end of the queue. */
+  async setRepeatMode(mode: RepeatMode, _guildId?: string): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      this.repeatMode = mode;
       return this.buildStateResponse();
     });
   }
@@ -447,6 +532,7 @@ export class PlayerService implements MusicController {
   /** The body of a disconnect; the caller must hold the player lock. */
   private async disconnectInExclusive(reason: string): Promise<PlayerStateResponse> {
     this.idleMonitor.cancel();
+    this.startedTracks = [];
     const guildId = this.activeGuildId;
     const player = this.lavalink.getPlayer(guildId);
 
@@ -797,6 +883,7 @@ export class PlayerService implements MusicController {
 
         this.pendingHistoryTrackEncoded = null;
         this.rememberTrackForSession(this.current);
+        this.rememberStartedTrack(this.current);
         if (this.current) {
           const previousTrack = this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null;
           this.recordRecommendationEvent("play_start", this.current, {
@@ -2247,6 +2334,8 @@ export class PlayerService implements MusicController {
       queue: [...this.queue],
       lastError: this.lastError,
       updatedAt: this.updatedAt,
+      repeatMode: this.repeatMode,
+      canGoBack: this.startedTracks.length >= 2,
     };
   }
 
@@ -2302,9 +2391,29 @@ export class PlayerService implements MusicController {
           positionMs: this.getCurrentPositionMs(),
         });
         this.rememberCompletedTrack(finishedTrack);
+
+        if (this.repeatMode === "one") {
+          this.pendingHistoryTrackEncoded = finishedTrack.requestedByUserId ? finishedTrack.encodedTrack : null;
+          await this.playTrack(finishedTrack, 0);
+          return;
+        }
+        if (this.repeatMode === "all") {
+          // Back of the songs people queued, ahead of any radio songs.
+          this.queue = [...this.getManualQueue(), finishedTrack, ...this.getAutoplayQueue()];
+        }
       }
       await this.advancePlayback(player, finishedTrack);
     });
+  }
+
+  private rememberStartedTrack(track: TrackSummary | null): void {
+    if (!track) return;
+    const last = this.startedTracks[this.startedTracks.length - 1];
+    if (last && last.encodedTrack === track.encodedTrack) return;
+    this.startedTracks.push(cloneTrack(track));
+    if (this.startedTracks.length > STARTED_TRACKS_LIMIT) {
+      this.startedTracks.splice(0, this.startedTracks.length - STARTED_TRACKS_LIMIT);
+    }
   }
 
   /**

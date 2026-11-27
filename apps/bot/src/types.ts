@@ -73,7 +73,13 @@ export type PlayerStateResponse = {
   queue: TrackSummary[];
   lastError: string | null;
   updatedAt: string;
+  /** Off, repeat the whole queue, or repeat the current song. */
+  repeatMode?: RepeatMode;
+  /** Whether Previous has an earlier song to go to (it restarts the song otherwise). */
+  canGoBack?: boolean;
 };
+
+export type RepeatMode = "off" | "all" | "one";
 
 export type GuildPlayerState = {
   guildId: string;
@@ -123,6 +129,10 @@ export interface MusicController {
   connect(voiceChannelId: string, guildId?: string): Promise<PlayerStateResponse>;
   disconnect(guildId?: string): Promise<PlayerStateResponse>;
   enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse>;
+  seek(positionMs: number, guildId?: string): Promise<PlayerStateResponse>;
+  previous(guildId?: string): Promise<PlayerStateResponse>;
+  shuffleQueue(guildId?: string): Promise<PlayerStateResponse>;
+  setRepeatMode(mode: RepeatMode, guildId?: string): Promise<PlayerStateResponse>;
   /** Queues a song to play right after the current one. */
   enqueueNext(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse>;
   /** Plays a song immediately in place of the current one. */
