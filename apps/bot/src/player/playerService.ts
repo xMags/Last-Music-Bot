@@ -493,6 +493,49 @@ export class PlayerService implements MusicController {
     });
   }
 
+  /** Puts a song at the front of the queue, so it plays after the current one. */
+  async enqueueNext(encodedTrack: string, _guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
+    return this.insertAtFront(encodedTrack, actor, false);
+  }
+
+  /** Plays a song right away; the song that was playing is dropped, the queue is kept. */
+  async playNow(encodedTrack: string, _guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
+    return this.insertAtFront(encodedTrack, actor, true);
+  }
+
+  private async insertAtFront(encodedTrack: string, actor: QueueActor | undefined, startNow: boolean): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const player = this.requirePlayer();
+      const track = withQueueActor(await this.resolveTrack(encodedTrack), actor);
+
+      this.clearScheduledAutoplayTailRefresh();
+      await this.invalidateAutoplayTail(true);
+      this.queue.unshift(track);
+      this.recordRecommendationEvent("queue_add_manual", track, {
+        source: "manual",
+        previousTrack: this.getAutoplaySeedTrack(),
+      });
+
+      if (!this.current) {
+        await this.startNextTrack(player);
+      } else if (startNow) {
+        const replacedTrack = cloneTrack(this.current);
+        this.recordSkipEvent(replacedTrack);
+        this.rememberCompletedTrack(replacedTrack);
+        // The old song's end is reported as "replaced", which is ignored anyway;
+        // arming the flag also covers clients that report it differently.
+        this.armIgnoreTrackEnd();
+        await this.startNextTrack(player);
+      } else {
+        await this.ensureAutoplayTail();
+        await this.persistSnapshot();
+      }
+
+      return this.buildStateResponse();
+    });
+  }
+
   async enqueueMany(encodedTracks: string[], _guildId?: string, actor?: QueueActor): Promise<BatchEnqueueResult> {
     await this.initialize();
     return this.runExclusive(async () => {
