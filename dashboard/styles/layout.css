@@ -356,6 +356,17 @@
   border: 1px solid var(--danger-line);
   color: #FFD2D7;
   border-radius: var(--radius);
+  animation: error-banner-in 0.25s ease;
+  transition: opacity 0.4s ease, transform 0.4s ease;
+}
+/* The banner fades out on its own a few seconds after it appears (app.js). */
+.error-banner.is-leaving { opacity: 0; transform: translateY(-6px); }
+@keyframes error-banner-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .error-banner { animation: none; transition: none; }
 }
 .hidden { display: none !important; }
 

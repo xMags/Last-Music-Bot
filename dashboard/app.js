@@ -304,14 +304,43 @@ function initializeResponsiveLayoutShell() {
   }
 }
 
+// The error banner is a notice: it shows, then fades out on its own.
+const ERROR_BANNER_VISIBLE_MS = 6_000;
+const ERROR_BANNER_FADE_MS = 400;
+let errorBannerTimer = 0;
+// The bot's own notice (state.lastError) as last shown, so the same notice
+// reported again by every state update does not keep reappearing.
+let lastShownStateError = null;
+
+function hideErrorBanner() {
+  window.clearTimeout(errorBannerTimer);
+  elements.errorBanner.classList.add("is-leaving");
+  errorBannerTimer = window.setTimeout(() => {
+    elements.errorBanner.classList.add("hidden");
+    elements.errorBanner.classList.remove("is-leaving");
+    elements.errorBanner.textContent = "";
+  }, ERROR_BANNER_FADE_MS);
+}
+
 function setErrorBanner(message) {
+  window.clearTimeout(errorBannerTimer);
   if (!message) {
     elements.errorBanner.classList.add("hidden");
+    elements.errorBanner.classList.remove("is-leaving");
     elements.errorBanner.textContent = "";
     return;
   }
   elements.errorBanner.textContent = message;
-  elements.errorBanner.classList.remove("hidden");
+  elements.errorBanner.classList.remove("hidden", "is-leaving");
+  errorBannerTimer = window.setTimeout(hideErrorBanner, ERROR_BANNER_VISIBLE_MS);
+}
+
+/** Shows the bot's notice once when it appears or changes; it then fades like any other. */
+function syncStateError(message) {
+  const next = message || null;
+  if (next === lastShownStateError) return;
+  lastShownStateError = next;
+  if (next) setErrorBanner(next);
 }
 
 function setLikedTracks(items) {
@@ -1132,7 +1161,7 @@ function renderState(payload) {
     }
   }
 
-  setErrorBanner(payload.lastError);
+  syncStateError(payload.lastError);
   renderQueue(payload.queue || []);
 
   // ── Connection Button ──
