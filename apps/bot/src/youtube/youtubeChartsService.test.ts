@@ -1,36 +1,57 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { YouTubeChartsService } from "./youtubeChartsService";
+import type { ChartsDirectory } from "./youtubeChartsDirectory";
+import { leadArtist, YouTubeChartsService } from "./youtubeChartsService";
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+const GLOBAL_ID = "PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i";
 
-function chartResult(count: number) {
+function chartResult(count: number, author = (index: number) => `Artist ${index}`) {
   return {
     loadType: "playlist",
     data: {
-      info: { name: "Top 100 Songs Global" },
+      info: { name: "Chart" },
       tracks: Array.from({ length: count }, (_, index) => ({
         encoded: `encoded-${index}`,
-        info: { identifier: `id-${index}`, title: `Song ${index}`, author: "Artist", length: 200_000, isStream: false },
+        info: { identifier: `id-${index}`, title: `Song ${index}`, author: author(index), length: 200_000, isStream: false },
       })),
     },
   };
 }
 
+function directory(overrides: Partial<ChartsDirectory> = {}) {
+  const value: ChartsDirectory = {
+    region: "India",
+    regionCharts: [
+      { playlistId: "OLAK5uy_trending20india", title: "Trending 20 India" },
+      { playlistId: "PL4fGSI1pDJn5oibdgJt8Hy0-dr2B7kSs2", title: "Daily Top Music Videos - India" },
+      { playlistId: "PL4fGSI1pDJn40WjZ6utkIuj2rNg-7iGsq", title: "Top 100 Music Videos India" },
+    ],
+    genreCharts: [{ playlistId: "PL4fGSI1pDJn4WX22qg1Po7qKOwOb4H6Sk", title: "Top Weekly Videos Tamil" }],
+    ...overrides,
+  };
+  return { getDirectory: vi.fn().mockResolvedValue(value) };
+}
+
+describe("leadArtist", () => {
+  it("credits the first artist of a shared credit", () => {
+    expect(leadArtist("T-Series and 2 more")).toBe("T-Series");
+    expect(leadArtist("Shakira, Burna Boy")).toBe("Shakira");
+    expect(leadArtist("Neon Harbor - Topic")).toBe("Neon Harbor");
+  });
+});
+
 describe("YouTubeChartsService", () => {
-  it("loads each configured chart once per hour and keeps the top 20", async () => {
+  it("loads each chart once per hour and keeps the top 20 on the shelf", async () => {
     let now = 0;
     const searchRaw = vi.fn().mockResolvedValue(chartResult(50));
-    const service = new YouTubeChartsService({ searchRaw }, ["global"], log as any, () => now);
+    const service = new YouTubeChartsService({ searchRaw }, ["global"], log as any, undefined, () => now);
 
     const [first] = await service.getCharts();
+    expect(first?.id).toBe(GLOBAL_ID);
     expect(first?.title).toBe("Top songs worldwide");
     expect(first?.tracks).toHaveLength(20);
-    expect(searchRaw).toHaveBeenCalledWith(
-      "https://music.youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i",
-      undefined,
-      "home-charts",
-    );
+    expect(searchRaw).toHaveBeenCalledWith(`https://music.youtube.com/playlist?list=${GLOBAL_ID}`, undefined, "home-charts");
 
     now += 30 * 60 * 1000;
     await service.getCharts();
@@ -39,6 +60,54 @@ describe("YouTubeChartsService", () => {
     now += 31 * 60 * 1000;
     await service.getCharts();
     expect(searchRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes the host region's first two charts from YouTube for auto", async () => {
+    const searchRaw = vi.fn().mockResolvedValue(chartResult(5));
+    const service = new YouTubeChartsService({ searchRaw }, ["global", "auto"], log as any, directory());
+
+    const shelves = await service.getCharts();
+
+    expect(shelves.map((shelf) => shelf.title)).toEqual([
+      "Top songs worldwide",
+      "Trending 20 India",
+      "Daily Top Music Videos - India",
+    ]);
+    expect(await service.getGenreCharts()).toEqual([
+      { id: "PL4fGSI1pDJn4WX22qg1Po7qKOwOb4H6Sk", title: "Top Weekly Videos Tamil" },
+    ]);
+  });
+
+  it("shows only the global chart when the region cannot be read", async () => {
+    const searchRaw = vi.fn().mockResolvedValue(chartResult(5));
+    const service = new YouTubeChartsService(
+      { searchRaw },
+      ["global", "auto"],
+      log as any,
+      directory({ region: null, regionCharts: [], genreCharts: [] }),
+    );
+
+    expect((await service.getCharts()).map((shelf) => shelf.title)).toEqual(["Top songs worldwide"]);
+    expect(await service.getGenreCharts()).toEqual([]);
+  });
+
+  it("plays only charts Home offers", async () => {
+    const searchRaw = vi.fn().mockResolvedValue(chartResult(80));
+    const service = new YouTubeChartsService({ searchRaw }, ["auto"], log as any, directory());
+
+    expect(await service.getChartTracks("PL4fGSI1pDJn4WX22qg1Po7qKOwOb4H6Sk")).toHaveLength(50);
+    await expect(service.getChartTracks("PLsomeoneelsesplaylist1")).rejects.toThrow("Unknown chart.");
+    await expect(service.getChartTracks("../etc/passwd")).rejects.toThrow("Unknown chart.");
+  });
+
+  it("ranks popular artists by how often and how high they chart", async () => {
+    const authors = ["A and 2 more", "B", "A", "C", "B"];
+    const searchRaw = vi.fn().mockResolvedValue(chartResult(5, (index) => authors[index] ?? "Z"));
+    const service = new YouTubeChartsService({ searchRaw }, ["global"], log as any);
+
+    const artists = await service.getPopularArtists();
+
+    expect(artists.map((artist) => artist.name)).toEqual(["A", "B", "C"]);
   });
 
   it("shares one load between page loads that arrive together", async () => {
@@ -55,19 +124,18 @@ describe("YouTubeChartsService", () => {
     expect(right[0]?.tracks).toHaveLength(5);
   });
 
-  it("keeps showing the last chart while YouTube is unreachable, and skips charts it never loaded", async () => {
+  it("keeps showing the last chart while YouTube is unreachable", async () => {
     let now = 0;
     const searchRaw = vi.fn()
       .mockResolvedValueOnce(chartResult(3))
       .mockRejectedValue(new Error("Lavalink unreachable"));
-    const service = new YouTubeChartsService({ searchRaw }, ["global", "india"], log as any, () => now);
+    const service = new YouTubeChartsService({ searchRaw }, ["global", "india"], log as any, undefined, () => now);
 
-    const firstLoad = await service.getCharts();
-    expect(firstLoad.map((shelf) => shelf.id)).toEqual(["global"]);
+    expect((await service.getCharts()).map((shelf) => shelf.title)).toEqual(["Top songs worldwide"]);
 
     now += 2 * 60 * 60 * 1000;
     const later = await service.getCharts();
-    expect(later.map((shelf) => shelf.id)).toEqual(["global"]);
+    expect(later.map((shelf) => shelf.title)).toEqual(["Top songs worldwide"]);
     expect(later[0]?.tracks).toHaveLength(3);
   });
 });

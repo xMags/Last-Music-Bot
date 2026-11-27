@@ -11,6 +11,9 @@ import {
   type AppRouteContext,
 } from "../createAppContext";
 import { buildArtistMixes, buildListeningStats } from "../../library/homeInsights";
+import { HOME_MOODS } from "../../youtube/youtubeDiscoveryService";
+
+const artistMixQuerySchema = z.object({ name: z.string().trim().min(1).max(100) });
 
 // Mixes come from the last 90 days of plays; stats cover the last 7.
 const MIX_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
@@ -423,7 +426,64 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     "/api/home/charts",
     requireAuth,
     asyncHandler(async (_request, response) => {
-      response.json({ charts: options.youtubeCharts ? await options.youtubeCharts.getCharts() : [] });
+      const charts = options.youtubeCharts;
+      if (!charts) {
+        response.json({ charts: [], genreCharts: [], artists: [] });
+        return;
+      }
+      const [shelves, genreCharts, artists] = await Promise.all([
+        charts.getCharts(),
+        charts.getGenreCharts?.() ?? Promise.resolve([]),
+        charts.getPopularArtists?.() ?? Promise.resolve([]),
+      ]);
+      response.json({ charts: shelves, genreCharts, artists });
+    }),
+  );
+
+  app.get(
+    "/api/home/charts/:chartId/tracks",
+    requireAuth,
+    limitSearchRequests,
+    asyncHandler(async (request, response) => {
+      if (!options.youtubeCharts?.getChartTracks) {
+        throw new HttpError(503, "Charts are not available on this host.");
+      }
+      response.json({ tracks: await options.youtubeCharts.getChartTracks(getRouteParam(request, "chartId")) });
+    }),
+  );
+
+  app.get(
+    "/api/home/moods",
+    requireAuth,
+    asyncHandler(async (_request, response) => {
+      response.json({
+        moods: options.youtubeDiscovery ? HOME_MOODS.map(({ id, title, color }) => ({ id, title, color })) : [],
+      });
+    }),
+  );
+
+  app.get(
+    "/api/home/moods/:moodId/tracks",
+    requireAuth,
+    limitSearchRequests,
+    asyncHandler(async (request, response) => {
+      if (!options.youtubeDiscovery) {
+        throw new HttpError(503, "Moods are not available on this host.");
+      }
+      response.json(await options.youtubeDiscovery.getMoodMix(getRouteParam(request, "moodId")));
+    }),
+  );
+
+  app.get(
+    "/api/home/artist-mix",
+    requireAuth,
+    limitSearchRequests,
+    asyncHandler(async (request, response) => {
+      if (!options.youtubeDiscovery) {
+        throw new HttpError(503, "Artist mixes are not available on this host.");
+      }
+      const { name } = artistMixQuerySchema.parse(request.query);
+      response.json(await options.youtubeDiscovery.getArtistMix(name));
     }),
   );
 }
