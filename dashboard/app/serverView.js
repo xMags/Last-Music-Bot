@@ -28,6 +28,14 @@ export function createServerView({ elements, callbacks }) {
     to.disabled = from.disabled;
   };
 
+  /** Copies one sidebar System Status row (dot, value, detail) onto this page. */
+  function mirrorSystemStatus(key, pageKey) {
+    const sourceDot = document.getElementById(`${key}Dot`);
+    document.getElementById(`serverPage${pageKey}Dot`).className = sourceDot?.className || "status-dot";
+    document.getElementById(`serverPage${pageKey}Status`).textContent = document.getElementById(`${key}Status`)?.textContent ?? "";
+    document.getElementById(`serverPage${pageKey}Detail`).textContent = document.getElementById(`${key}Detail`)?.textContent ?? "";
+  }
+
   function render(state) {
     copyOptions(elements.serverSelect, serverSelect);
     copyOptions(elements.voiceChannelSelect, voiceSelect);
@@ -40,6 +48,9 @@ export function createServerView({ elements, callbacks }) {
     statusRow.classList.toggle("is-live", connected);
     status.textContent = connected ? (state?.current ? "Playing" : "Connected") : "Not in a voice channel";
     statusDetail.textContent = connected && channel ? `In ${channel.textContent}` : "Pick a channel below, then connect";
+
+    mirrorSystemStatus("bot", "Bot");
+    mirrorSystemStatus("lavalink", "Lavalink");
 
     volume.disabled = elements.volumeSlider.disabled;
     if (performance.now() - volumeTouchedAt > VOLUME_SETTLE_MS) {

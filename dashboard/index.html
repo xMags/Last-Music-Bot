@@ -453,6 +453,26 @@
                   </div>
                 </div>
               </section>
+              <!-- The sidebar's System Status, which phones do not show (serverView.js mirrors it) -->
+              <section class="settings-group">
+                <h3 class="settings-group-title">System</h3>
+                <div class="settings-card">
+                  <div class="settings-row">
+                    <div class="settings-row-text">
+                      <span class="settings-row-icon" aria-hidden="true"><span class="status-dot" id="serverPageBotDot"></span></span>
+                      <div><span class="settings-row-title">Bot</span><span class="settings-row-desc" id="serverPageBotDetail"></span></div>
+                    </div>
+                    <span class="server-system-value" id="serverPageBotStatus">Loading</span>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-text">
+                      <span class="settings-row-icon" aria-hidden="true"><span class="status-dot" id="serverPageLavalinkDot"></span></span>
+                      <div><span class="settings-row-title">Lavalink</span><span class="settings-row-desc" id="serverPageLavalinkDetail"></span></div>
+                    </div>
+                    <span class="server-system-value" id="serverPageLavalinkStatus">Loading</span>
+                  </div>
+                </div>
+              </section>
               <button type="button" class="settings-link server-settings-link" id="serverPageSettings">Server settings &#8250;</button>
             </div>
           </section>
