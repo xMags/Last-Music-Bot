@@ -150,6 +150,25 @@ describe("YouTubeChartsService", () => {
     expect(covers.E).toBeNull();
   });
 
+  it("shows YouTube Music covers on chart entries and looks up the rest in the background", async () => {
+    const searchRaw = vi.fn().mockResolvedValue(chartResult(3));
+    const cover = "https://lh3.googleusercontent.com/chart-cover=w1000";
+    const known = new Map<string, { artworkUrl: string } | null>([["id-0", { artworkUrl: cover }], ["id-1", null]]);
+    const covers = {
+      peek: vi.fn((track: { identifier: string | null }) => known.get(track.identifier ?? "") as any),
+      find: vi.fn(async () => null),
+    };
+    const service = new YouTubeChartsService({ searchRaw }, ["global"], log as any, undefined, Date.now, covers);
+
+    const [shelf] = await service.getCharts();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(shelf?.tracks[0]?.artworkUrl).toBe(cover);
+    expect(shelf?.tracks[1]?.artworkUrl).not.toBe(cover);
+    expect(covers.find).toHaveBeenCalledTimes(1);
+    expect(covers.find.mock.calls[0]?.[0]).toMatchObject({ identifier: "id-2" });
+  });
+
   it("shares one load between page loads that arrive together", async () => {
     let resolve: (value: unknown) => void = () => undefined;
     const searchRaw = vi.fn().mockReturnValue(new Promise((done) => { resolve = done; }));

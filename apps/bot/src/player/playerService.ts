@@ -10,22 +10,16 @@ import {
   type StageChannel,
   type VoiceChannel,
   TextChannel,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  EmbedBuilder
 } from "discord.js";
 
 import type { RuntimeConfig } from "../config";
 import { BadRequestError, ConflictError } from "../api/errors";
-import { CONTROL_PANEL_LAUNCH_BUTTON_ID } from "../discord/controlPanelIds";
+import { cardMessage } from "../discord/cardDesign";
+import { buildNowPlayingCard } from "../discord/nowPlayingCard";
 import type { Logger } from "../logger";
 import { LavalinkService } from "../lavalink/lavalinkService";
 import {
-  ANNOUNCEMENT_AUTHOR_MAX_LENGTH,
   ANNOUNCEMENT_DEBOUNCE_MS,
-  ANNOUNCEMENT_PROGRESS_SEGMENTS,
-  ANNOUNCEMENT_TITLE_MAX_LENGTH,
   ANNOUNCE_TRACKS_SETTING_KEY,
   AUTOPLAY_ARTIST_ALBUM_LIMIT,
   AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS,
@@ -41,7 +35,6 @@ import {
   LAST_BOUND_TEXT_CHANNEL_SETTING_KEY,
   RESTORE_RETRY_ATTEMPTS,
   RESTORE_RETRY_BACKOFF_MS,
-  buildAnnouncementProgressBar,
   buildAutoplaySearchQuery,
   buildSpotifyTrackUrl,
   cloneTrack,
@@ -49,7 +42,6 @@ import {
   collectTrackSessionKeys,
   extractSearchResultTracks,
   extractSpotifyTrackId,
-  formatAnnouncementDuration,
   formatErrorMessage,
   isSpotifyRateLimitError,
   isSpotifyTrack,
@@ -59,7 +51,6 @@ import {
   normalizeTrackValue,
   parseVolumeSetting,
   summarizeTrack,
-  truncateAnnouncementText,
   withQueueActor,
 } from "./playerServiceHelpers";
 import { AutoplayRecommendationService } from "../recommendation/autoplayRecommendationService";
@@ -70,6 +61,7 @@ import type { LibraryStore } from "../store/libraryStore";
 import { fetchGuildTextChannel } from "./guildTextChannel";
 import { VoiceIdleMonitor } from "./voiceIdleMonitor";
 import { YouTubeRadio } from "../recommendation/youtubeRadio";
+import { YouTubeMusicMatcher, needsYouTubeMusicMatch } from "../youtube/youtubeMusicMatcher";
 import { postVoiceIdleLeaveNotice } from "./voiceIdleNotice";
 import type {
   BatchEnqueueResult,
@@ -108,6 +100,10 @@ const SELF_INFLICTED_TRACK_END_REASONS = new Set(["replaced", "cleanup"]);
  * would drop the bot into a channel, maybe resuming an old song, unasked.
  */
 const RESTORE_MAX_SNAPSHOT_AGE_MS = 30 * 60 * 1000;
+/** Songs one search returns. Stays under Discord's 25-option select menus. */
+const SEARCH_RESULT_LIMIT = 20;
+/** Queued songs whose YouTube Music versions are looked up ahead of time. */
+const QUEUE_COVER_LOOKAHEAD = 15;
 
 // Previous restarts the song once it is further in than this, like most players.
 const PREVIOUS_RESTARTS_AFTER_MS = 5_000;
@@ -154,6 +150,12 @@ export class PlayerService implements MusicController {
   private readonly youtubeRadio: YouTubeRadio;
   /** Songs that failed to play in a row; reset once a song produces audio. */
   private consecutivePlaybackFailures = 0;
+  /** Finds YouTube Music versions of YouTube tracks, for playback and covers. */
+  private readonly musicMatcher: YouTubeMusicMatcher;
+  /** The YouTube version of the playing song, when its YouTube Music version is playing. */
+  private playbackFallback: TrackSummary | null = null;
+  private queueCoverLookupRunning = false;
+  private queueCoverLookupPending = false;
   private ignoreNextTrackEndTimer: NodeJS.Timeout | null = null;
   private pendingHistoryTrackEncoded: string | null = null;
   private initializePromise: Promise<void> | null = null;
@@ -188,6 +190,7 @@ export class PlayerService implements MusicController {
       log: this.log,
     });
     this.youtubeRadio = new YouTubeRadio(this.lavalink, this.log);
+    this.musicMatcher = new YouTubeMusicMatcher(this.lavalink, this.log);
     this.autoplayRecommendationService = new AutoplayRecommendationService(
       this.libraryStore,
       this.spotifyCatalog,
@@ -250,9 +253,12 @@ export class PlayerService implements MusicController {
       throw new BadRequestError("Search query must not be empty.");
     }
 
-    const result = await this.lavalink.search(query.trim(), this.activeGuildId);
+    let result = await this.lavalink.search(query.trim(), this.activeGuildId);
+    if (!(result?.tracks ?? []).length && !/^https?:\/\//i.test(query.trim())) {
+      result = await this.lavalink.searchYouTube(query.trim(), this.activeGuildId);
+    }
     const tracks = ((result?.tracks ?? []) as any[])
-      .slice(0, 10)
+      .slice(0, SEARCH_RESULT_LIMIT)
       .map((track) => summarizeTrack(track))
       .filter((track) => track.encodedTrack);
 
@@ -846,6 +852,41 @@ export class PlayerService implements MusicController {
     });
   }
 
+  /**
+   * Moves one queued song to another place (drag and drop). `encodedTrack`
+   * is the song the caller saw at `from`; if the queue changed underneath
+   * them (another listener, a song ending), the move is refused rather than
+   * moving a different song. Autoplay picks stay at the end.
+   */
+  async moveQueueItem(from: number, to: number, encodedTrack: string): Promise<PlayerStateResponse> {
+    await this.initialize();
+    return this.runExclusive(async () => {
+      const manualLength = this.getManualQueue().length;
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0) {
+        throw new BadRequestError("Invalid queue position.");
+      }
+      if (from >= this.queue.length || this.queue[from]?.encodedTrack !== encodedTrack) {
+        throw new ConflictError("The queue changed. Try again.");
+      }
+      if (this.queue[from]?.queueSource === "autoplay") {
+        throw new BadRequestError("Autoplay tracks cannot be reordered. Remove them or queue a manual track.");
+      }
+      if (to >= manualLength) {
+        throw new BadRequestError("Songs can't be moved below the autoplay picks.");
+      }
+      if (from === to) {
+        return this.buildStateResponse();
+      }
+
+      await this.invalidateAutoplayTail(true);
+      const [item] = this.queue.splice(from, 1);
+      this.queue.splice(to, 0, item);
+      await this.ensureAutoplayTail();
+      await this.persistSnapshot();
+      return this.buildStateResponse();
+    });
+  }
+
   async setBoundTextChannelId(channelId: string): Promise<void> {
     await this.initialize();
     const normalizedChannelId = normalizeSettingValue(channelId);
@@ -958,6 +999,10 @@ export class PlayerService implements MusicController {
           return;
         }
 
+        if (await this.playFallbackVersion(payload?.exception?.message ?? "track error")) {
+          return;
+        }
+
         const failedTrack = this.current ? cloneTrack(this.current) : null;
         // The exception names Lavalink clients and hosts, so it only goes to the log.
         this.log.warn("Track could not be played; skipping it.", {
@@ -1002,6 +1047,9 @@ export class PlayerService implements MusicController {
       }
 
       void this.runExclusive(async () => {
+        if (await this.playFallbackVersion("track stuck")) {
+          return;
+        }
         this.lastError = "Track got stuck and was skipped.";
         const stuckTrack = this.current ? cloneTrack(this.current) : null;
         if (stuckTrack) {
@@ -1119,6 +1167,12 @@ export class PlayerService implements MusicController {
           await this.persistSnapshot();
         }
 
+        this.log.info("Restored the saved voice session.", {
+          guildId: this.activeGuildId,
+          paused: this.paused,
+          positionMs: snapshot.currentPositionMs,
+          savedAt: snapshot.updatedAt,
+        });
         return;
       }
 
@@ -1476,9 +1530,14 @@ export class PlayerService implements MusicController {
     return player;
   }
 
-  private async playTrack(track: TrackSummary, startTimeMs = 0): Promise<void> {
+  /**
+   * Starts a song. `fallback` is the YouTube version to switch to if this one
+   * (its YouTube Music version) can't be played; any earlier fallback is dropped.
+   */
+  private async playTrack(track: TrackSummary, startTimeMs = 0, fallback: TrackSummary | null = null): Promise<void> {
     const player = this.requirePlayer();
 
+    this.playbackFallback = fallback;
     this.current = cloneTrack(track);
     this.currentPositionMs = Math.max(0, startTimeMs);
     this.playing = true;
@@ -1512,11 +1571,111 @@ export class PlayerService implements MusicController {
       await player.connect();
     }
 
-    this.pendingHistoryTrackEncoded = nextTrack.requestedByUserId ? nextTrack.encodedTrack : null;
-    await this.playTrack(nextTrack, 0);
+    // Each song tries YouTube Music first, whatever the song before it ended up playing.
+    const { play, fallback } = await this.preferYouTubeMusic(nextTrack);
+    this.pendingHistoryTrackEncoded = play.requestedByUserId ? play.encodedTrack : null;
+    await this.playTrack(play, 0, fallback);
     if (scheduleTailRefresh) {
       this.scheduleAutoplayTailRefresh();
     }
+  }
+
+  /**
+   * The version of a song to play: its YouTube Music song when the track came
+   * from YouTube and a confident match exists, with the YouTube track kept as
+   * the fallback if that version can't be played. Who added it, and why, carry
+   * over to the version that plays.
+   */
+  private async preferYouTubeMusic(track: TrackSummary): Promise<{ play: TrackSummary; fallback: TrackSummary | null }> {
+    if (!needsYouTubeMusicMatch(track)) {
+      return { play: track, fallback: null };
+    }
+
+    const match = await this.musicMatcher.find(track);
+    if (!match) {
+      return { play: track, fallback: null };
+    }
+
+    return {
+      play: {
+        ...cloneTrack(track),
+        encodedTrack: match.encodedTrack,
+        identifier: match.identifier,
+        title: match.title,
+        author: match.author,
+        durationMs: match.durationMs,
+        uri: match.uri,
+        artworkUrl: match.artworkUrl,
+      },
+      fallback: cloneTrack(track),
+    };
+  }
+
+  /**
+   * After the YouTube Music version of the current song failed: plays the
+   * YouTube version from the same point. Returns false when there was no
+   * fallback to use, so the caller handles the failure as before.
+   */
+  private async playFallbackVersion(reason: string): Promise<boolean> {
+    const fallback = this.playbackFallback;
+    this.playbackFallback = null;
+    if (!fallback || !this.current) {
+      return false;
+    }
+
+    const positionMs = Math.min(this.getCurrentPositionMs(), Math.max(0, fallback.durationMs - 1_000));
+    this.log.info("YouTube Music version failed; playing the YouTube version instead.", {
+      guildId: this.activeGuildId,
+      title: fallback.title,
+      reason,
+    });
+    this.pendingHistoryTrackEncoded = null;
+    await this.playTrack(fallback, positionMs);
+    return true;
+  }
+
+  /**
+   * Looks up the YouTube Music versions of the next queued songs in the
+   * background, outside the player lock and one at a time, so their covers
+   * show in the queue (see withYouTubeMusicCover) and the lookup is already
+   * cached when each song starts. The queue itself is not changed.
+   */
+  private scheduleQueueCoverLookup(): void {
+    if (this.queueCoverLookupRunning) {
+      this.queueCoverLookupPending = true;
+      return;
+    }
+
+    const wanted = this.queue
+      .slice(0, QUEUE_COVER_LOOKAHEAD)
+      .filter((track) => needsYouTubeMusicMatch(track) && this.musicMatcher.peek(track) === undefined);
+    if (!wanted.length) {
+      return;
+    }
+
+    this.queueCoverLookupRunning = true;
+    void (async () => {
+      try {
+        for (const track of wanted) {
+          await this.musicMatcher.find(track);
+        }
+      } finally {
+        this.queueCoverLookupRunning = false;
+        if (this.queueCoverLookupPending) {
+          this.queueCoverLookupPending = false;
+          this.scheduleQueueCoverLookup();
+        }
+      }
+    })();
+  }
+
+  /** A queued YouTube track shown with its YouTube Music cover, once that is known. */
+  private withYouTubeMusicCover(track: TrackSummary): TrackSummary {
+    if (!needsYouTubeMusicMatch(track)) {
+      return track;
+    }
+    const match = this.musicMatcher.peek(track);
+    return match?.artworkUrl ? { ...track, artworkUrl: match.artworkUrl } : track;
   }
 
   private async advancePlayback(player?: any, finishedTrack?: TrackSummary | null): Promise<void> {
@@ -1550,6 +1709,7 @@ export class PlayerService implements MusicController {
   }
 
   private async finishPlayback(): Promise<void> {
+    this.playbackFallback = null;
     this.current = null;
     this.currentPositionMs = 0;
     this.playing = false;
@@ -2313,6 +2473,7 @@ export class PlayerService implements MusicController {
       queue: [...this.queue],
       updatedAt: this.updatedAt,
     });
+    this.scheduleQueueCoverLookup();
   }
 
   private buildStateResponse(): PlayerStateResponse {
@@ -2331,7 +2492,7 @@ export class PlayerService implements MusicController {
       volume: this.volume,
       current: this.current,
       currentPositionMs: this.current ? this.getCurrentPositionMs() : 0,
-      queue: [...this.queue],
+      queue: this.queue.map((track) => this.withYouTubeMusicCover(track)),
       lastError: this.lastError,
       updatedAt: this.updatedAt,
       repeatMode: this.repeatMode,
@@ -2474,44 +2635,12 @@ export class PlayerService implements MusicController {
       const channel = await fetchGuildTextChannel(this.discordClient, boundTextChannelId, guildId);
       if (!channel) return;
 
-        const title = truncateAnnouncementText(track.title, ANNOUNCEMENT_TITLE_MAX_LENGTH);
-        const author = truncateAnnouncementText(track.author, ANNOUNCEMENT_AUTHOR_MAX_LENGTH);
-        const duration = track.isStream ? "LIVE" : formatAnnouncementDuration(track.durationMs);
-        const progress = buildAnnouncementProgressBar(
-          positionMs,
-          track.durationMs,
-          ANNOUNCEMENT_PROGRESS_SEGMENTS,
-        );
-
-        const embed = new EmbedBuilder()
-          .setColor("#43d9bd")
-          .setTitle("Now Playing")
-          .setDescription(
-            [
-              `**${title}**`,
-              `${author} • ${duration}`,
-              progress,
-            ].join("\n"),
-          )
-          .setThumbnail(track.artworkUrl || null);
-
-      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setLabel("Open Web Control")
-          .setEmoji("🌐")
-          .setStyle(ButtonStyle.Link)
-          .setURL(this.config.webUrl || "http://127.0.0.1:3000"),
-        new ButtonBuilder()
-          .setCustomId(CONTROL_PANEL_LAUNCH_BUTTON_ID)
-          .setLabel("Open Command Panel")
-          .setEmoji("🎛️")
-          .setStyle(ButtonStyle.Secondary),
-      );
-
-      await channel.send({
-        embeds: [embed],
-        components: [row],
+      const card = buildNowPlayingCard({
+        track,
+        positionMs,
+        webUrl: this.config.webUrl || "http://127.0.0.1:3000",
       });
+      await channel.send(cardMessage(card));
     } catch (e) {
       this.log.error("Failed to send Now Playing message.", { error: String(e) });
     }
