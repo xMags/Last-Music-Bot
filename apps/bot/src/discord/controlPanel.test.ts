@@ -1,3 +1,4 @@
+import { MessageFlags } from "discord.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,6 +6,13 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DiscordControlPanelController, ControlPanelSessionStore, type ControlSession } from "./controlPanel";
+import {
+  CARD_ACCENT_COLORS,
+  DISCORD_MESSAGE_COMPONENT_LIMIT,
+  DISCORD_MESSAGE_TEXT_LIMIT,
+  countCardComponents,
+} from "./cardDesign";
+import { cardAccent, cardButton, cardButtons, cardOf, cardText, cardThumbnail, hasFlag } from "./testing/cardPayload";
 import { CONTROL_PANEL_LAUNCH_BUTTON_ID } from "./controlPanelIds";
 import { LibraryStore } from "../store/libraryStore";
 import type { PlayerStateResponse, TrackSummary } from "../types";
@@ -197,8 +205,13 @@ function createModalInteraction(sessionId: string, action: string, values: Recor
   return interaction;
 }
 
-function getButtonLabels(payload: any, rowIndex: number): string[] {
-  return (payload.components?.[rowIndex]?.components ?? []).map((component: any) => component.data?.label);
+/** Every panel is one private Components V2 card; optional text must appear in it. */
+function expectEphemeralCard(payload: any, text?: string): void {
+  expect(hasFlag(payload, MessageFlags.Ephemeral)).toBe(true);
+  expect(hasFlag(payload, MessageFlags.IsComponentsV2)).toBe(true);
+  if (text) {
+    expect(cardText(payload)).toContain(text);
+  }
 }
 
 describe("DiscordControlPanelController", () => {
@@ -267,7 +280,7 @@ describe("DiscordControlPanelController", () => {
     await controller.open(interaction as any);
 
     expect(interaction.reply).toHaveBeenCalled();
-    expect(interaction.reply.mock.calls[0]?.[0]?.ephemeral).toBe(true);
+    expectEphemeralCard(interaction.reply.mock.calls[0]?.[0]);
 
     const session = createSpy.mock.results[0]?.value as ControlSession;
     expect(sessionStore.peek(session.sessionId)?.ownerUserId).toBe("user-a");
@@ -282,11 +295,7 @@ describe("DiscordControlPanelController", () => {
     const handled = await controller.handleInteraction(interaction as any);
 
     expect(handled).toBe(true);
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ephemeral: true,
-      }),
-    );
+    expectEphemeralCard(interaction.reply.mock.calls[0]?.[0]);
 
     const session = createSpy.mock.results[0]?.value as ControlSession;
     expect(sessionStore.peek(session.sessionId)?.ownerUserId).toBe("user-a");
@@ -301,12 +310,7 @@ describe("DiscordControlPanelController", () => {
     const handled = await controller.handleInteraction(interaction as any);
 
     expect(handled).toBe(true);
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: "Bot controls are locked to <#locked-text>. Open the panel there instead.",
-        ephemeral: true,
-      }),
-    );
+    expectEphemeralCard(interaction.reply.mock.calls[0]?.[0], "Bot controls are locked to <#locked-text>. Open the panel there instead.");
   });
 
   it("renders a hero-style main panel for an active session", async () => {
@@ -331,12 +335,20 @@ describe("DiscordControlPanelController", () => {
     await controller.open(interaction as any);
 
     const payload = interaction.reply.mock.calls[0]?.[0];
-    expect(payload?.embeds?.[0]?.data?.title).toBe("🎛️ Last Music Console");
-    expect(payload?.embeds?.[0]?.data?.description).toContain("### Now Spinning");
-    expect(payload?.embeds?.[0]?.data?.description).toContain("1:25 / 3:00");
-    expect(payload?.embeds?.[0]?.data?.fields?.some((field: any) => field.name === "⏭️ Up Next")).toBe(true);
-    expect(getButtonLabels(payload, 0)).toEqual(["Move", "Pause", "Skip", "Stop", "Leave"]);
-    expect(getButtonLabels(payload, 1)).toEqual(["Search", "Queue", "Library", "Playlists", "Refresh"]);
+    expectEphemeralCard(payload);
+    const text = cardText(payload);
+    expect(text).toContain("LAST MUSIC · NOW PLAYING");
+    expect(text).toContain(`### ${sampleTrack.title}`);
+    expect(text).toContain("1:25");
+    expect(text).toContain("3:00");
+    expect(text).toContain("**Up next**");
+    expect(text).toContain(queueTrack.title);
+    expect(cardThumbnail(payload)).toBe(sampleTrack.artworkUrl);
+    expect(cardAccent(payload)).toBe(CARD_ACCENT_COLORS.playing);
+    expect(cardButtons(payload).map((button) => button.label)).toEqual([
+      "Move", "Pause", "Skip", "Stop", "Leave",
+      "Search", "Queue", "Library", "Playlists", "Refresh",
+    ]);
   });
 
   it("renders a distinct idle main panel instead of the old blank stats wall", async () => {
@@ -359,9 +371,14 @@ describe("DiscordControlPanelController", () => {
     await controller.open(interaction as any);
 
     const payload = interaction.reply.mock.calls[0]?.[0];
-    expect(payload?.embeds?.[0]?.data?.description).toContain("### Ready for the next track");
-    expect(payload?.embeds?.[0]?.data?.description).toContain("Preferred room");
-    expect(payload?.components).toHaveLength(2);
+    const text = cardText(payload);
+    expect(text).toContain("### Ready for the next track");
+    expect(text).toContain("Preferred room: <#voice-1>");
+    expect(text).not.toContain("**Up next**");
+    expect(cardThumbnail(payload)).toBeNull();
+    expect(cardAccent(payload)).toBe(CARD_ACCENT_COLORS.idle);
+    expect(cardButtons(payload)).toHaveLength(10);
+    expect(cardButton(payload, "Pause").disabled).toBe(true);
   });
 
   it("rejects non-owner interactions", async () => {
@@ -371,12 +388,7 @@ describe("DiscordControlPanelController", () => {
 
     await controller.handleInteraction(interaction as any);
 
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: "This control panel belongs to another user.",
-        ephemeral: true,
-      }),
-    );
+    expectEphemeralCard(interaction.reply.mock.calls[0]?.[0], "This control panel belongs to another user.");
   });
 
   it("rejects expired sessions with a refresh instruction", async () => {
@@ -387,12 +399,7 @@ describe("DiscordControlPanelController", () => {
 
     await controller.handleInteraction(interaction as any);
 
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: "This control panel expired. Run /control again.",
-        ephemeral: true,
-      }),
-    );
+    expectEphemeralCard(interaction.reply.mock.calls[0]?.[0], "This control panel expired. Run /control again.");
   });
 
   it("re-checks the command-channel lock for component interactions", async () => {
@@ -403,12 +410,7 @@ describe("DiscordControlPanelController", () => {
 
     await controller.handleInteraction(interaction as any);
 
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: "Bot controls are locked to <#locked-text>. Run /control there instead.",
-        ephemeral: true,
-      }),
-    );
+    expectEphemeralCard(interaction.reply.mock.calls[0]?.[0], "Bot controls are locked to <#locked-text>. Run /control there instead.");
   });
 
   it("routes the new library entry point to liked and history subviews", async () => {
@@ -419,7 +421,7 @@ describe("DiscordControlPanelController", () => {
 
     await controller.handleInteraction(libraryButton as any);
     expect(session.currentView).toBe("library");
-    expect(libraryButton.editReply.mock.calls[0]?.[0]?.embeds?.[0]?.data?.title).toBe("💿 Library Deck");
+    expect(cardText(libraryButton.editReply.mock.calls[0]?.[0])).toContain("### Your library");
 
     await controller.handleInteraction(likedButton as any);
     expect(session.currentView).toBe("liked");
@@ -453,6 +455,43 @@ describe("DiscordControlPanelController", () => {
         avatar: null,
       }),
     );
+  });
+
+  it("keeps the largest views inside Discord's component and text limits", async () => {
+    const longTrack = (index: number): TrackSummary => ({
+      ...sampleTrack,
+      encodedTrack: `encoded-long-${index}`,
+      identifier: `long-${index}`,
+      title: `A very long song title number ${index} with extra words, a feature credit and a remix tag`.repeat(2),
+      author: `An artist with a long channel name ${index}`.repeat(2),
+      artworkUrl: `https://example.com/${index}.jpg`,
+    });
+    const fullState = createState({
+      connected: true,
+      playing: true,
+      selectedVoiceChannelId: "voice-1",
+      current: longTrack(0),
+      currentPositionMs: 30_000,
+      queue: Array.from({ length: 60 }, (_, index) => longTrack(index + 1)),
+    });
+    const { controller, sessionStore, manager } = createHarness(fullState);
+    manager.search.mockResolvedValue({ results: Array.from({ length: 20 }, (_, index) => longTrack(index + 100)) });
+    const session = sessionStore.create("user-a", "guild-1");
+
+    const queueButton = createButtonInteraction(session.sessionId, "open_queue");
+    await controller.handleInteraction(queueButton as any);
+    const searchModal = createModalInteraction(session.sessionId, "submit_search", { query: "long" });
+    await controller.handleInteraction(searchModal as any);
+
+    const payloads = [
+      queueButton.editReply.mock.calls.at(-1)?.[0],
+      (searchModal as any).editReply?.mock.calls.at(-1)?.[0] ?? (searchModal as any).reply?.mock.calls.at(-1)?.[0],
+    ];
+    for (const payload of payloads) {
+      const card = cardOf(payload);
+      expect(countCardComponents(card)).toBeLessThanOrEqual(DISCORD_MESSAGE_COMPONENT_LIMIT);
+      expect(cardText(payload).length).toBeLessThanOrEqual(DISCORD_MESSAGE_TEXT_LIMIT);
+    }
   });
 
   it("forwards the selected queue index to queue reorder actions", async () => {

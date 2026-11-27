@@ -7,15 +7,18 @@ import {
   ChannelSelectMenuInteraction,
   ChannelType,
   ChatInputCommandInteraction,
-  EmbedBuilder,
+  ContainerBuilder,
+  Message,
   PermissionFlagsBits,
 } from "discord.js";
 
 import type { Logger } from "../logger";
 import { PlayerManager } from "../player/playerManager";
 import { isAutoplaySettingOn } from "../player/playerServiceHelpers";
+import { CardBuilder, buildNoticeCard, cardEdit, cardReply } from "./cardDesign";
 
 const ADMIN_PANEL_NAMESPACE = "adminpanel";
+const ADMIN_SECTION = "Server settings";
 const COMMAND_CHANNEL_SETTING_KEY = "defaultTextChannelId";
 const DEFAULT_VOICE_CHANNEL_SETTING_KEY = "defaultVoiceChannelId";
 const ANNOUNCE_TRACKS_SETTING_KEY = "announceTracks";
@@ -35,10 +38,9 @@ const ADMIN_PANEL_IDS = {
 
 type AdminPanelInteraction = ButtonInteraction | ChannelSelectMenuInteraction;
 
-type AdminPanelPayload = {
-  embeds: EmbedBuilder[];
-  components: Array<ActionRowBuilder<any>>;
-};
+function adminNotice(title: string, message: string): ContainerBuilder {
+  return buildNoticeCard({ section: ADMIN_SECTION, title, message, tone: "danger" });
+}
 
 function isChannelSelectInteraction(interaction: AdminPanelInteraction): interaction is ChannelSelectMenuInteraction {
   return "values" in interaction;
@@ -66,25 +68,18 @@ export class DiscordAdminPanelController {
 
   async open(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!interaction.guildId) {
-      await interaction.reply({
-        content: "This command can only be used in a server.",
-        ephemeral: true,
-      });
+      await interaction.reply(cardReply(adminNotice("Server only", "This command can only be used in a server."), "ephemeral"));
       return;
     }
 
     if (!hasManageGuildPermission(interaction)) {
-      await interaction.reply({
-        content: "Manage Server permission is required to use the admin panel.",
-        ephemeral: true,
-      });
+      await interaction.reply(
+        cardReply(adminNotice("Not allowed", "Manage Server permission is required to use the admin panel."), "ephemeral"),
+      );
       return;
     }
 
-    await interaction.reply({
-      ...(await this.renderPanel(interaction.guildId)),
-      ephemeral: true,
-    });
+    await interaction.reply(cardReply(this.renderPanel(interaction.guildId), "ephemeral"));
   }
 
   async handleInteraction(interaction: AdminPanelInteraction): Promise<boolean> {
@@ -93,25 +88,26 @@ export class DiscordAdminPanelController {
     }
 
     if (!interaction.guildId) {
-      await interaction.reply({
-        content: "This admin panel is only available in a server.",
-        ephemeral: true,
-      });
+      await interaction.reply(
+        cardReply(adminNotice("Server only", "This admin panel is only available in a server."), "ephemeral"),
+      );
       return true;
     }
 
     if (!hasManageGuildPermission(interaction)) {
-      await interaction.reply({
-        content: "Manage Server permission is required to use the admin panel.",
-        ephemeral: true,
-      });
+      await interaction.reply(
+        cardReply(adminNotice("Not allowed", "Manage Server permission is required to use the admin panel."), "ephemeral"),
+      );
       return true;
     }
 
     try {
       await interaction.deferUpdate();
       await this.applyInteraction(interaction);
-      await interaction.editReply(await this.renderPanel(interaction.guildId));
+      // The panel is stateless, so it may still be an embed message from before cards;
+      // passing it lets the edit clear that embed.
+      const replacing: Message | null = interaction.message ?? null;
+      await interaction.editReply(cardEdit(this.renderPanel(interaction.guildId), replacing));
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -121,16 +117,11 @@ export class DiscordAdminPanelController {
         guildId: interaction.guildId,
       });
 
+      const notice = cardReply(adminNotice("Couldn't save that", message), "ephemeral");
       if (interaction.deferred || interaction.replied) {
-        await interaction.followUp({
-          content: message,
-          ephemeral: true,
-        });
+        await interaction.followUp(notice);
       } else {
-        await interaction.reply({
-          content: message,
-          ephemeral: true,
-        });
+        await interaction.reply(notice);
       }
 
       return true;
@@ -193,46 +184,13 @@ export class DiscordAdminPanelController {
     }
   }
 
-  private async renderPanel(guildId: string): Promise<AdminPanelPayload> {
+  private renderPanel(guildId: string): ContainerBuilder {
     const settings = this.manager.getLibraryStore().getGuildSettings(guildId);
     const commandChannelId = settings[COMMAND_CHANNEL_SETTING_KEY] || null;
     const voiceChannelId = settings[DEFAULT_VOICE_CHANNEL_SETTING_KEY] || null;
     const announcementsEnabled = settings[ANNOUNCE_TRACKS_SETTING_KEY] !== "false";
     const autoplayEnabled = isAutoplaySettingOn(settings);
     const defaultVolume = settings[DEFAULT_VOLUME_SETTING_KEY] || DEFAULT_VOLUME_FALLBACK;
-
-    const embed = new EmbedBuilder()
-      .setColor("#43d9bd")
-      .setTitle("⚙️ Admin Panel")
-      .setDescription("Manage this server's bot settings from one place.")
-      .addFields(
-        {
-          name: "🔒 Command Channel",
-          value: describeChannel(commandChannelId, "Any channel (no lock)"),
-          inline: true,
-        },
-        {
-          name: "🔊 Default Voice",
-          value: describeChannel(voiceChannelId, "Not set"),
-          inline: true,
-        },
-        {
-          name: "📢 Announcements",
-          value: announcementsEnabled ? "Enabled" : "Disabled",
-          inline: true,
-        },
-        {
-          name: "🪄 Autoplay",
-          value: autoplayEnabled ? "Enabled" : "Disabled",
-          inline: true,
-        },
-        {
-          name: "🎚️ Default Volume",
-          value: `${defaultVolume}%`,
-          inline: true,
-        },
-      )
-      .setFooter({ text: "Use the menus below to change channels instantly." });
 
     const commandChannelPicker = new ChannelSelectMenuBuilder()
       .setCustomId(ADMIN_PANEL_IDS.setCommandChannel)
@@ -256,32 +214,35 @@ export class DiscordAdminPanelController {
       voiceChannelPicker.setDefaultChannels(voiceChannelId);
     }
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder("idle")
+      .header(ADMIN_SECTION, "Bot settings")
+      .text(
+        `**Command channel** ${describeChannel(commandChannelId, "Any channel (no lock)")}`,
+        `**Default voice** ${describeChannel(voiceChannelId, "Not set")}`,
+        `**Announcements** ${announcementsEnabled ? "On" : "Off"} · **Autoplay** ${autoplayEnabled ? "On" : "Off"}`,
+        `**Default volume** ${defaultVolume}%`,
+      )
+      .divider()
+      .actions(
         new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(commandChannelPicker),
         new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(voiceChannelPicker),
         new ActionRowBuilder<ButtonBuilder>().addComponents(
           new ButtonBuilder()
             .setCustomId(ADMIN_PANEL_IDS.toggleAnnounce)
             .setLabel(announcementsEnabled ? "Announce: On" : "Announce: Off")
-            .setEmoji(announcementsEnabled ? "📢" : "🔕")
             .setStyle(announcementsEnabled ? ButtonStyle.Success : ButtonStyle.Secondary),
           new ButtonBuilder()
             .setCustomId(ADMIN_PANEL_IDS.toggleAutoplay)
             .setLabel(autoplayEnabled ? "Autoplay: On" : "Autoplay: Off")
-            .setEmoji(autoplayEnabled ? "🪄" : "⏹️")
             .setStyle(autoplayEnabled ? ButtonStyle.Success : ButtonStyle.Secondary),
           new ButtonBuilder()
             .setCustomId(ADMIN_PANEL_IDS.clearCommandChannel)
             .setLabel("Clear Cmd Lock")
-            .setEmoji("🧹")
             .setStyle(commandChannelId ? ButtonStyle.Danger : ButtonStyle.Secondary)
             .setDisabled(!commandChannelId),
           new ButtonBuilder()
             .setCustomId(ADMIN_PANEL_IDS.clearVoiceChannel)
             .setLabel("Clear Voice")
-            .setEmoji("🎙️")
             .setStyle(voiceChannelId ? ButtonStyle.Danger : ButtonStyle.Secondary)
             .setDisabled(!voiceChannelId),
         ),
@@ -289,10 +250,10 @@ export class DiscordAdminPanelController {
           new ButtonBuilder()
             .setCustomId(ADMIN_PANEL_IDS.refresh)
             .setLabel("Refresh")
-            .setEmoji("✨")
             .setStyle(ButtonStyle.Primary),
         ),
-      ],
-    };
+      )
+      .footnote("Changes apply right away")
+      .build();
   }
 }

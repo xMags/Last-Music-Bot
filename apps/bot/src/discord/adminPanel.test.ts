@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { MessageFlags } from "discord.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DiscordAdminPanelController } from "./adminPanel";
+import { cardButtons, cardSelects, cardText, hasFlag } from "./testing/cardPayload";
 import { LibraryStore } from "../store/libraryStore";
 
 function createLogger() {
@@ -105,19 +107,21 @@ describe("DiscordAdminPanelController", () => {
 
     await controller.open(interaction as any);
 
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ephemeral: true,
-      }),
+    const reply = interaction.reply.mock.calls[0]?.[0];
+    expect(hasFlag(reply, MessageFlags.Ephemeral)).toBe(true);
+    expect(hasFlag(reply, MessageFlags.IsComponentsV2)).toBe(true);
+    expect(cardText(reply)).toContain("LAST MUSIC · SERVER SETTINGS");
+    expect(cardText(reply)).toContain("### Bot settings");
+    expect(cardSelects(reply).map((select) => select.customId)).toEqual(
+      expect.arrayContaining(["adminpanel:set_command_channel"]),
     );
-    expect(interaction.reply.mock.calls[0]?.[0]?.embeds?.[0]?.data?.title).toBe("⚙️ Admin Panel");
-    expect(interaction.reply.mock.calls[0]?.[0]?.components).toHaveLength(4);
-    expect(
-      interaction.reply.mock.calls[0]?.[0]?.components?.[2]?.components?.map((component: any) => component.data?.label),
-    ).toEqual(["Announce: On", "Autoplay: On", "Clear Cmd Lock", "Clear Voice"]);
-    expect(
-      interaction.reply.mock.calls[0]?.[0]?.components?.[3]?.components?.map((component: any) => component.data?.label),
-    ).toEqual(["Refresh"]);
+    expect(cardButtons(reply).map((button) => button.label)).toEqual([
+      "Announce: On",
+      "Autoplay: On",
+      "Clear Cmd Lock",
+      "Clear Voice",
+      "Refresh",
+    ]);
   });
 
   it("toggles announcements from the panel", async () => {
@@ -170,11 +174,8 @@ describe("DiscordAdminPanelController", () => {
     await controller.handleInteraction(interaction as any);
 
     expect(store.getGuildSettings("guild-1").announceTracks).toBe("true");
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: "Manage Server permission is required to use the admin panel.",
-        ephemeral: true,
-      }),
-    );
+    const reply = interaction.reply.mock.calls[0]?.[0];
+    expect(cardText(reply)).toContain("Manage Server permission is required to use the admin panel.");
+    expect(hasFlag(reply, MessageFlags.Ephemeral)).toBe(true);
   });
 });

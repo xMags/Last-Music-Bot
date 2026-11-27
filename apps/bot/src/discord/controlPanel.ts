@@ -6,7 +6,8 @@ import {
   ButtonInteraction,
   ButtonStyle,
   ChatInputCommandInteraction,
-  EmbedBuilder,
+  ContainerBuilder,
+  Message,
   ModalBuilder,
   ModalSubmitInteraction,
   PermissionFlagsBits,
@@ -18,8 +19,21 @@ import {
 
 import type { Logger } from "../logger";
 import { PlayerManager } from "../player/playerManager";
+import { ANNOUNCEMENT_PROGRESS_SEGMENTS, buildAnnouncementProgressBar } from "../player/playerServiceHelpers";
 import type { PlaylistRow } from "../store/libraryStore";
 import type { PlayerStateResponse, TrackSummary, VoiceChannelSummary } from "../types";
+import {
+  CARD_HEADING_AUTHOR_MAX,
+  CARD_HEADING_TITLE_MAX,
+  CARD_LIST_AUTHOR_MAX,
+  CardBuilder,
+  buildNoticeCard,
+  cardEdit,
+  cardReply,
+  cardSafeText,
+  formatCardListLine,
+  type CardTone,
+} from "./cardDesign";
 import { CONTROL_PANEL_LAUNCH_BUTTON_ID } from "./controlPanelIds";
 import { assertCanControlPlayback } from "./commands/voiceGuard";
 
@@ -43,10 +57,7 @@ type ControlView =
 
 type ControlInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 
-type ControlMessagePayload = {
-  embeds: EmbedBuilder[];
-  components: Array<ActionRowBuilder<any>>;
-};
+const CONTROL_SECTION = "Control panel";
 
 type LikedTrackEntry = {
   id: number;
@@ -137,41 +148,37 @@ function formatTrackSummary(track: TrackSummary): string {
   return `**${truncate(track.title, 90)}**\n${truncate(track.author, 90)} • ${formatDuration(track.durationMs)}`;
 }
 
-function formatTrackOneLiner(track: TrackSummary, maxTitle = 46, maxAuthor = 26): string {
-  return `${truncate(track.title, maxTitle)} • ${truncate(track.author, maxAuthor)}`;
-}
 
 function formatQueueLine(track: TrackSummary, absoluteIndex: number, selectedIndex: number | null): string {
   const marker = selectedIndex === absoluteIndex ? ">" : " ";
   return `${marker} ${absoluteIndex + 1}. ${truncate(track.title, 48)} - ${truncate(track.author, 28)}`;
 }
 
-function formatSelectedTrackLine(track: TrackSummary, position: number, selected: boolean): string {
-  const marker = selected ? "▸" : "•";
-  const body = selected ? `**${truncate(track.title, 46)}**` : truncate(track.title, 46);
-  return `${marker} ${position}. ${body} • ${truncate(track.author, 24)} • ${formatDuration(track.durationMs)}`;
+/** "Artist · 3:12", the details shown after a title in lists and under a heading. */
+function formatTrackDetails(track: TrackSummary): string[] {
+  return [cardSafeText(track.author, CARD_LIST_AUTHOR_MAX), formatDuration(track.durationMs)];
 }
 
-function formatQueueTrackLine(track: TrackSummary, position: number, selected: boolean): string {
-  const marker = selected ? "▸" : "•";
-  const body = selected ? `**${truncate(track.title, 44)}**` : truncate(track.title, 44);
-  const sourceTag = track.queueSource === "autoplay" ? " • ⟡ Auto" : "";
-  const reasonTag =
-    track.queueSource === "autoplay" && track.recommendationReasons?.length
-      ? ` • ${truncate(track.recommendationReasons[0] ?? "", 18)}`
-      : "";
-  return `${marker} ${position}. ${body}${sourceTag} • ${truncate(track.author, 22)} • ${formatDuration(track.durationMs)}${reasonTag}`;
+function formatTrackListLine(track: TrackSummary, position: number, selected: boolean): string {
+  return formatCardListLine({ position, title: track.title, details: formatTrackDetails(track), selected });
 }
 
-function formatProgressBar(positionMs: number, durationMs: number, segments = 10): string {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
-    return "`LIVE`";
+/** Queue lines also say when autoplay added the track; its reason stays in the select menu. */
+function formatQueueListLine(track: TrackSummary, position: number, selected: boolean): string {
+  const details = formatTrackDetails(track);
+  if (track.queueSource === "autoplay") {
+    details.push("Auto");
   }
+  return formatCardListLine({ position, title: track.title, details, selected });
+}
 
-  const ratio = clamp(durationMs > 0 ? positionMs / durationMs : 0, 0, 1);
-  const filledSegments = clamp(Math.round(ratio * segments), 0, segments);
-  const bar = `${"▰".repeat(filledSegments)}${"▱".repeat(Math.max(0, segments - filledSegments))}`;
-  return `\`${bar}\` ${formatDuration(positionMs)} / ${formatDuration(durationMs)}`;
+/** A one-line reminder of the current track for views whose main content is something else. */
+function formatNowLine(track: TrackSummary): string {
+  return `**Now** ${cardSafeText(track.title, CARD_HEADING_TITLE_MAX)} · ${cardSafeText(track.author, CARD_LIST_AUTHOR_MAX)}`;
+}
+
+function formatProgressLine(positionMs: number, durationMs: number): string {
+  return buildAnnouncementProgressBar(positionMs, durationMs, ANNOUNCEMENT_PROGRESS_SEGMENTS);
 }
 
 function formatVoiceSummary(selectedVoiceChannelId: string | null, connected: boolean): string {
@@ -179,7 +186,7 @@ function formatVoiceSummary(selectedVoiceChannelId: string | null, connected: bo
     return "Pick a room";
   }
 
-  return connected ? `<#${selectedVoiceChannelId}>` : `<#${selectedVoiceChannelId}> • preferred`;
+  return connected ? `<#${selectedVoiceChannelId}>` : `<#${selectedVoiceChannelId}> (preferred)`;
 }
 
 function formatAllowedVoicePreview(voiceChannels: VoiceChannelSummary[], limit = 3): string {
@@ -192,19 +199,42 @@ function formatAllowedVoicePreview(voiceChannels: VoiceChannelSummary[], limit =
   return remainder > 0 ? `${preview.join(", ")} +${remainder} more` : preview.join(", ");
 }
 
-function formatUpNextPreview(queue: TrackSummary[], selectedIndex: number | null, limit = 3): string {
-  if (!queue.length) {
-    return "Nothing queued yet. Search for a track to keep the room moving.";
-  }
+function formatUpNextPreview(queue: TrackSummary[], limit = 3): string[] {
+  return queue.slice(0, limit).map((track, index) => formatQueueListLine(track, index + 1, false));
+}
 
-  return queue
-    .slice(0, limit)
-    .map((track, index) => formatQueueTrackLine(track, index + 1, selectedIndex === index))
-    .join("\n");
+function formatPageFootnote(page: { page: number; totalPages: number }, total: number, noun: string): string {
+  return `Page ${page.page + 1} of ${page.totalPages} · ${total} ${noun}`;
 }
 
 function countAvailableHistoryEntries(entries: Array<unknown>, limit = 99): string {
   return entries.length > limit ? `${limit}+` : String(entries.length);
+}
+
+function playbackTone(state: PlayerStateResponse): CardTone {
+  if (state.paused) {
+    return "paused";
+  }
+
+  return state.current ? "playing" : "idle";
+}
+
+function createControlButton(
+  sessionId: string,
+  action: string,
+  label: string,
+  style: ButtonStyle,
+  options: { disabled?: boolean } = {},
+): ButtonBuilder {
+  return new ButtonBuilder()
+    .setCustomId(createCustomId(sessionId, action))
+    .setLabel(label)
+    .setStyle(style)
+    .setDisabled(options.disabled ?? false);
+}
+
+function createButtonRow(...buttons: ButtonBuilder[]): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons);
 }
 
 function createCustomId(sessionId: string, action: string): string {
@@ -270,9 +300,32 @@ function createTrackOption(value: string, track: TrackSummary, selected: boolean
   return {
     label: truncate(track.title, 95),
     value,
-    description: truncate(`${track.author} • ${formatDuration(track.durationMs)}`, 95),
+    description: truncate(`${track.author} · ${formatDuration(track.durationMs)}`, 95),
     default: selected,
   };
+}
+
+function createPlaylistOption(playlist: PlaylistRow, selectedPlaylistId: number | null): {
+  label: string;
+  value: string;
+  description: string;
+  default: boolean;
+} {
+  return {
+    label: truncate(playlist.name, 95),
+    value: String(playlist.id),
+    description: truncate(`Created ${new Date(playlist.created_at).toLocaleDateString()}`, 95),
+    default: selectedPlaylistId === playlist.id,
+  };
+}
+
+function formatPlaylistListLine(playlist: PlaylistRow, position: number, selectedPlaylistId: number | null): string {
+  return formatCardListLine({
+    position,
+    title: playlist.name,
+    details: [],
+    selected: selectedPlaylistId === playlist.id,
+  });
 }
 
 export class ControlPanelSessionStore {
@@ -390,17 +443,17 @@ export class DiscordControlPanelController {
 
     const session = this.sessions.get(parsed.sessionId);
     if (!session) {
-      await this.replyEphemeral(interaction, "This control panel expired. Run /control again.");
+      await this.replyEphemeral(interaction, "Panel expired", "This control panel expired. Run /control again.");
       return true;
     }
 
     if (session.ownerUserId !== interaction.user.id) {
-      await this.replyEphemeral(interaction, "This control panel belongs to another user.");
+      await this.replyEphemeral(interaction, "Not your panel", "This control panel belongs to another user.");
       return true;
     }
 
     if (!interaction.guildId || interaction.guildId !== session.guildId) {
-      await this.replyEphemeral(interaction, "This panel is no longer valid for this server.");
+      await this.replyEphemeral(interaction, "Panel unavailable", "This panel is no longer valid for this server.");
       return true;
     }
 
@@ -408,6 +461,7 @@ export class DiscordControlPanelController {
     if (lockedChannelId && interaction.channelId !== lockedChannelId) {
       await this.replyEphemeral(
         interaction,
+        "Wrong channel",
         `Bot controls are locked to <#${lockedChannelId}>. Run /control there instead.`,
       );
       return true;
@@ -455,30 +509,32 @@ export class DiscordControlPanelController {
       this.sessions.touch(session);
 
       if (!interaction.deferred && !interaction.replied) {
-        await this.replyEphemeral(interaction, session.feedback);
+        await this.replyEphemeral(interaction, "Couldn't do that", session.feedback);
         return true;
       }
 
-      await interaction.editReply(await this.renderPanel(session, interaction.user.id));
+      await this.editPanel(interaction, session);
       return true;
     }
   }
 
   private async openFromLaunchButton(interaction: ButtonInteraction): Promise<void> {
     if (!interaction.guildId) {
-      await interaction.reply({
-        content: "This control panel can only be opened inside a Discord server.",
-        ephemeral: true,
-      });
+      await this.replyEphemeral(
+        interaction,
+        "Server only",
+        "This control panel can only be opened inside a Discord server.",
+      );
       return;
     }
 
     const lockedChannelId = this.manager.getCommandChannelId(interaction.guildId);
     if (lockedChannelId && interaction.channelId !== lockedChannelId) {
-      await interaction.reply({
-        content: `Bot controls are locked to <#${lockedChannelId}>. Open the panel there instead.`,
-        ephemeral: true,
-      });
+      await this.replyEphemeral(
+        interaction,
+        "Wrong channel",
+        `Bot controls are locked to <#${lockedChannelId}>. Open the panel there instead.`,
+      );
       return;
     }
 
@@ -493,7 +549,17 @@ export class DiscordControlPanelController {
     await interaction.deferUpdate();
     await action();
     this.sessions.touch(session);
-    await interaction.editReply(await this.renderPanel(session, interaction.user.id));
+    await this.editPanel(interaction, session);
+  }
+
+  /**
+   * Redraws the panel in place. The message being edited is passed along so a panel
+   * that is still an embed message (opened before cards existed) loses its embed.
+   */
+  private async editPanel(interaction: ControlInteraction, session: ControlSession): Promise<void> {
+    const card = await this.renderPanel(session, interaction.user.id);
+    const replacing: Message | null = interaction.message ?? null;
+    await interaction.editReply(cardEdit(card, replacing));
   }
 
   private async handleButtonAction(
@@ -987,7 +1053,7 @@ export class DiscordControlPanelController {
     }
   }
 
-  private async renderPanel(session: ControlSession, userId: string): Promise<ControlMessagePayload> {
+  private async renderPanel(session: ControlSession, userId: string): Promise<ContainerBuilder> {
     const state = await this.manager.getState(session.guildId);
     const allowedVoiceChannels = state.allowedVoiceChannels.filter((channel) => channel.guildId === session.guildId);
 
@@ -1017,9 +1083,9 @@ export class DiscordControlPanelController {
   private renderMain(
     session: ControlSession,
     state: PlayerStateResponse,
-    userId: string,
+    _userId: string,
     allowedVoiceChannels: VoiceChannelSummary[],
-  ): ControlMessagePayload {
+  ): ContainerBuilder {
     const currentTrack = state.current;
     const playbackState = state.connected
       ? state.paused
@@ -1028,251 +1094,104 @@ export class DiscordControlPanelController {
           ? "Playing"
           : "Connected"
       : "Disconnected";
-    const sessionMood = state.connected
-      ? state.paused
-        ? "Take a breath and resume when you are ready."
-        : "The room is live. Jump between playback, queue, and your library."
-      : "Queue up a track and the bot will join your allowed voice room automatically.";
-    const descriptionLines = currentTrack
-      ? [
-          "### Now Spinning",
-          `**${truncate(currentTrack.title, 90)}**`,
-          `${truncate(currentTrack.author, 90)} • ${formatDuration(currentTrack.durationMs)}`,
-          formatProgressBar(state.currentPositionMs, currentTrack.durationMs),
-          "",
-          `🎵 ${sessionMood}`,
-        ]
-      : [
-          "### Ready for the next track",
+    const card = new CardBuilder(playbackTone(state));
+
+    if (currentTrack) {
+      card.header("Now playing").hero({
+        title: currentTrack.title,
+        lines: [
+          `${cardSafeText(currentTrack.author, CARD_HEADING_AUTHOR_MAX)} · ${formatDuration(currentTrack.durationMs)}`,
+          formatProgressLine(state.currentPositionMs, currentTrack.durationMs),
+        ],
+        artworkUrl: currentTrack.artworkUrl,
+      });
+    } else {
+      card
+        .header(CONTROL_SECTION, "Ready for the next track")
+        .text(
           state.selectedVoiceChannelId
-            ? `🎙️ Preferred room: <#${state.selectedVoiceChannelId}>`
-            : "🎙️ Pick a room, then search or queue a track to get started.",
-          `🔐 Allowed now: ${formatAllowedVoicePreview(allowedVoiceChannels)}`,
-          "",
-          "✨ Search for a song, open your queue, or dive into your library to build the next session.",
-        ];
-
-    const embed = new EmbedBuilder()
-      .setColor(state.paused ? "#f5b971" : currentTrack ? "#43d9bd" : "#6b7cff")
-      .setTitle("🎛️ Last Music Console")
-      .setDescription(descriptionLines.join("\n"))
-      .addFields(
-        {
-          name: "🌐 Server",
-          value: state.guildName ?? session.guildId,
-          inline: true,
-        },
-        {
-          name: "🔊 Voice",
-          value: formatVoiceSummary(state.selectedVoiceChannelId, state.connected),
-          inline: true,
-        },
-        {
-          name: "🎚️ Session",
-          value: `${playbackState}\n📚 ${state.queue.length} queued • 🔉 ${state.volume}%`,
-          inline: true,
-        },
-        {
-          name: state.queue.length ? "⏭️ Up Next" : "🎙️ Allowed Rooms",
-          value: state.queue.length
-            ? formatUpNextPreview(state.queue, null)
-            : formatAllowedVoicePreview(allowedVoiceChannels),
-          inline: false,
-        },
-      )
-      .setFooter({ text: "Private music console • refreshes in place • expires after 15 minutes" });
-
-    if (currentTrack?.artworkUrl) {
-      embed.setThumbnail(currentTrack.artworkUrl);
+            ? `Preferred room: <#${state.selectedVoiceChannelId}>`
+            : "Pick a room, then search for a track to start.",
+          `Allowed rooms: ${formatAllowedVoicePreview(allowedVoiceChannels)}`,
+        );
     }
 
-    this.appendStatusFields(embed, session.feedback, state.lastError);
+    card
+      .divider()
+      .text(
+        `**Status** ${playbackState} · **Volume** ${state.volume}%`,
+        `**Voice** ${formatVoiceSummary(state.selectedVoiceChannelId, state.connected)} · **Queue** ${state.queue.length}`,
+      );
 
-    return {
-      embeds: [embed],
-      components: [
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "join_move"))
-            .setLabel(state.connected ? "Move" : "Join")
-            .setEmoji("🎙️")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(!allowedVoiceChannels.length),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "pause_resume"))
-            .setLabel(state.paused ? "Resume" : "Pause")
-            .setEmoji(state.paused ? "▶️" : "⏸️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(!state.connected || !state.current),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "skip"))
-            .setLabel("Skip")
-            .setEmoji("⏭️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(!state.current),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "stop"))
-            .setLabel("Stop")
-            .setEmoji("⏹️")
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(!state.connected),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "disconnect"))
-            .setLabel("Leave")
-            .setEmoji("📤")
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(!state.connected),
+    if (state.queue.length) {
+      card.divider().text("**Up next**", ...formatUpNextPreview(state.queue));
+    }
+
+    const id = session.sessionId;
+    return card
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
+        createButtonRow(
+          createControlButton(id, "join_move", state.connected ? "Move" : "Join", ButtonStyle.Success, {
+            disabled: !allowedVoiceChannels.length,
+          }),
+          createControlButton(id, "pause_resume", state.paused ? "Resume" : "Pause", ButtonStyle.Secondary, {
+            disabled: !state.connected || !state.current,
+          }),
+          createControlButton(id, "skip", "Skip", ButtonStyle.Secondary, { disabled: !state.current }),
+          createControlButton(id, "stop", "Stop", ButtonStyle.Danger, { disabled: !state.connected }),
+          createControlButton(id, "disconnect", "Leave", ButtonStyle.Danger, { disabled: !state.connected }),
         ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "open_search_modal"))
-            .setLabel("Search")
-            .setEmoji("🔎")
-            .setStyle(ButtonStyle.Primary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "open_queue"))
-            .setLabel("Queue")
-            .setEmoji("📜")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "open_library"))
-            .setLabel("Library")
-            .setEmoji("💿")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "open_playlists"))
-            .setLabel("Playlists")
-            .setEmoji("🗂️")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
+        createButtonRow(
+          createControlButton(id, "open_search_modal", "Search", ButtonStyle.Primary),
+          createControlButton(id, "open_queue", "Queue", ButtonStyle.Secondary),
+          createControlButton(id, "open_library", "Library", ButtonStyle.Secondary),
+          createControlButton(id, "open_playlists", "Playlists", ButtonStyle.Secondary),
+          createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary),
         ),
-      ],
-    };
+      )
+      .footnote(`${cardSafeText(state.guildName ?? session.guildId, 28)} · private panel · closes after 15 idle minutes`)
+      .build();
   }
 
-  private renderLibrary(session: ControlSession, state: PlayerStateResponse, userId: string): ControlMessagePayload {
+  private renderLibrary(session: ControlSession, state: PlayerStateResponse, userId: string): ContainerBuilder {
     const libraryStore = this.manager.getLibraryStore();
     const currentTrack = state.current;
     const isCurrentLiked = currentTrack ? libraryStore.isTrackLiked(userId, trackIdentity(currentTrack)) : false;
     const likedTracks = libraryStore.getLikedTracks(userId);
     const history = libraryStore.getHistory(userId, 100);
+    const id = session.sessionId;
 
-    const embed = new EmbedBuilder()
-      .setColor("#7a7dff")
-      .setTitle("💿 Library Deck")
-      .setDescription(
-        [
-          currentTrack
-            ? `**Current track**\n${truncate(currentTrack.title, 80)} • ${truncate(currentTrack.author, 48)}`
-            : "Nothing is playing right now, but your library is ready for the next session.",
-          "",
-          "Curate the room without crowding the main deck: open favorites, revisit history, save the current track, or tune volume.",
-        ].join("\n"),
+    return new CardBuilder("idle")
+      .header("Library", "Your library")
+      .text(
+        currentTrack ? formatNowLine(currentTrack) : "Nothing is playing right now.",
+        `**Liked** ${countAvailableHistoryEntries(likedTracks)} · **History** ${countAvailableHistoryEntries(history)} · **Volume** ${state.volume}%`,
       )
-      .addFields(
-        {
-          name: "❤️ Liked",
-          value: `${countAvailableHistoryEntries(likedTracks)} tracks`,
-          inline: true,
-        },
-        {
-          name: "🕘 History",
-          value: `${countAvailableHistoryEntries(history)} plays`,
-          inline: true,
-        },
-        {
-          name: "🔉 Volume",
-          value: `${state.volume}%`,
-          inline: true,
-        },
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
+        createButtonRow(
+          createControlButton(id, "open_liked", "Liked", ButtonStyle.Primary),
+          createControlButton(id, "open_history", "History", ButtonStyle.Secondary),
+          createControlButton(id, "toggle_current_like", isCurrentLiked ? "Unlike" : "Like", ButtonStyle.Secondary, {
+            disabled: !currentTrack,
+          }),
+          createControlButton(id, "save_current", "Save", ButtonStyle.Secondary, { disabled: !currentTrack }),
+          createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary),
+        ),
+        createButtonRow(
+          createControlButton(id, "volume_down", "Volume -10", ButtonStyle.Secondary),
+          createControlButton(id, "volume_up", "Volume +10", ButtonStyle.Secondary),
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
+        ),
       )
-      .setFooter({ text: "Favorites, history, and session tools" });
-
-    if (currentTrack?.artworkUrl) {
-      embed.setThumbnail(currentTrack.artworkUrl);
-    }
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
-
-    return {
-      embeds: [embed],
-      components: [
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "open_liked"))
-            .setLabel("Liked")
-            .setEmoji("❤️")
-            .setStyle(ButtonStyle.Primary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "open_history"))
-            .setLabel("History")
-            .setEmoji("🕘")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "toggle_current_like"))
-            .setLabel(currentTrack ? (isCurrentLiked ? "Unlike" : "Like") : "Like")
-            .setEmoji(isCurrentLiked ? "💔" : "❤️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(!currentTrack),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "save_current"))
-            .setLabel("Save")
-            .setEmoji("💾")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(!currentTrack),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
-        ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "volume_down"))
-            .setLabel("-10")
-            .setEmoji("🔉")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "volume_up"))
-            .setLabel("+10")
-            .setEmoji("🔊")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
-        ),
-      ],
-    };
+      .footnote("Favorites, history and saving the current track")
+      .build();
   }
 
-  private renderSearchResults(session: ControlSession, state: PlayerStateResponse): ControlMessagePayload {
-    const embed = new EmbedBuilder()
-      .setColor("#5f87ff")
-      .setTitle("🔎 Search Results")
-      .setDescription(
-        session.searchResults.length
-          ? session.searchResults
-              .map((track, index) => {
-                return formatSelectedTrackLine(track, index + 1, session.selectedSearchIndex === index);
-              })
-              .join("\n")
-          : "Run a search from the main deck to see results here.",
-      )
-      .addFields({
-        name: "🎵 Session",
-        value: state.current ? `${formatTrackOneLiner(state.current, 50, 28)}\n📚 ${state.queue.length} queued` : "Nothing playing right now",
-        inline: false,
-      })
-      .setFooter({ text: "Pick a result to queue it or save it into a playlist" });
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
-
+  private renderSearchResults(session: ControlSession, state: PlayerStateResponse): ContainerBuilder {
     const menuCustomId = createCustomId(session.sessionId, "search_select");
     const selectRow = session.searchResults.length
       ? new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
@@ -1286,65 +1205,37 @@ export class DiscordControlPanelController {
             ),
         )
       : createDisabledSelect(menuCustomId, "No search results");
+    const id = session.sessionId;
+    const nothingSelected = session.selectedSearchIndex === null;
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder("idle")
+      .header("Search", "Results")
+      .text(
+        ...(session.searchResults.length
+          ? session.searchResults.map((track, index) =>
+              formatTrackListLine(track, index + 1, session.selectedSearchIndex === index),
+            )
+          : ["Run a search from the main panel to see results here."]),
+      )
+      .divider()
+      .text(state.current ? `${formatNowLine(state.current)} · ${state.queue.length} queued` : "Nothing is playing right now.")
+      .status(session.feedback, state.lastError)
+      .actions(
         selectRow,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "search_queue"))
-            .setLabel("Queue")
-            .setEmoji("➕")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(session.selectedSearchIndex === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "search_save"))
-            .setLabel("Save")
-            .setEmoji("💾")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(session.selectedSearchIndex === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
+        createButtonRow(
+          createControlButton(id, "search_queue", "Queue", ButtonStyle.Success, { disabled: nothingSelected }),
+          createControlButton(id, "search_save", "Save", ButtonStyle.Secondary, { disabled: nothingSelected }),
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
+          createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary),
         ),
-      ],
-    };
+      )
+      .footnote("Pick a result to queue it or save it to a playlist")
+      .build();
   }
 
-  private renderQueue(session: ControlSession, state: PlayerStateResponse): ControlMessagePayload {
+  private renderQueue(session: ControlSession, state: PlayerStateResponse): ContainerBuilder {
     const page = paginateItems(state.queue, session.queuePage);
     session.queuePage = page.page;
-
-    const embed = new EmbedBuilder()
-      .setColor("#4f7cff")
-      .setTitle("📜 Queue Deck")
-      .setDescription(
-        state.current
-          ? `**Now spinning**\n${truncate(state.current.title, 80)}${state.current.queueSource === "autoplay" ? " • ⟡ Auto" : ""} • ${truncate(state.current.author, 40)}\n${formatProgressBar(state.currentPositionMs, state.current.durationMs)}`
-          : "Nothing is currently playing.",
-      )
-      .addFields({
-        name: `⏭️ Up Next • page ${page.page + 1}/${page.totalPages}`,
-        value: page.items.length
-          ? page.items
-              .map((track, index) =>
-                formatQueueTrackLine(track, page.start + index + 1, session.selectedQueueIndex === page.start + index),
-              )
-              .join("\n")
-          : "Queue is empty.",
-        inline: false,
-      })
-      .setFooter({ text: `${state.queue.length} queued track(s) • autoplay items are removable but reorder themselves` });
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
 
     const menuCustomId = createCustomId(session.sessionId, "queue_select");
     const selectRow = page.items.length
@@ -1358,10 +1249,10 @@ export class DiscordControlPanelController {
                   String(page.start + index),
                   {
                     ...track,
-                    title: track.queueSource === "autoplay" ? `⟡ ${track.title}` : track.title,
+                    title: track.queueSource === "autoplay" ? `Auto: ${track.title}` : track.title,
                     author:
                       track.queueSource === "autoplay" && track.recommendationReasons?.length
-                        ? `${track.author} • ${track.recommendationReasons[0]}`
+                        ? `${track.author} · ${track.recommendationReasons[0]}`
                         : track.author,
                   },
                   session.selectedQueueIndex === page.start + index,
@@ -1375,79 +1266,54 @@ export class DiscordControlPanelController {
     const selectedTrack = selectedIndex === null ? null : state.queue[selectedIndex] ?? null;
     const canMoveUp = selectedIndex !== null && selectedIndex > 0;
     const canMoveDown = selectedIndex !== null && selectedIndex < state.queue.length - 1;
+    const selectedIsAutoplay = selectedTrack?.queueSource === "autoplay";
+    const id = session.sessionId;
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder(playbackTone(state))
+      .header("Queue", "Up next")
+      .text(
+        ...(state.current
+          ? [formatNowLine(state.current), formatProgressLine(state.currentPositionMs, state.current.durationMs)]
+          : ["Nothing is playing right now."]),
+      )
+      .divider()
+      .text(
+        ...(page.items.length
+          ? page.items.map((track, index) =>
+              formatQueueListLine(track, page.start + index + 1, session.selectedQueueIndex === page.start + index),
+            )
+          : ["The queue is empty."]),
+      )
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
         selectRow,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "queue_prev"))
-            .setLabel("Prev")
-            .setEmoji("⬅️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page === 0),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "queue_next"))
-            .setLabel("Next")
-            .setEmoji("➡️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page >= page.totalPages - 1),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "queue_move_up"))
-            .setLabel("Up")
-            .setEmoji("⬆️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(!canMoveUp || selectedTrack?.queueSource === "autoplay"),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "queue_move_down"))
-            .setLabel("Down")
-            .setEmoji("⬇️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(!canMoveDown || selectedTrack?.queueSource === "autoplay"),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "queue_remove"))
-            .setLabel("Remove")
-            .setEmoji("🗑️")
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(selectedIndex === null),
+        createButtonRow(
+          createControlButton(id, "queue_prev", "Prev", ButtonStyle.Secondary, { disabled: page.page === 0 }),
+          createControlButton(id, "queue_next", "Next", ButtonStyle.Secondary, {
+            disabled: page.page >= page.totalPages - 1,
+          }),
+          createControlButton(id, "queue_move_up", "Up", ButtonStyle.Secondary, {
+            disabled: !canMoveUp || selectedIsAutoplay,
+          }),
+          createControlButton(id, "queue_move_down", "Down", ButtonStyle.Secondary, {
+            disabled: !canMoveDown || selectedIsAutoplay,
+          }),
+          createControlButton(id, "queue_remove", "Remove", ButtonStyle.Danger, { disabled: selectedIndex === null }),
         ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
+        createButtonRow(
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
+          createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary),
         ),
-      ],
-    };
+      )
+      .footnote(`${formatPageFootnote(page, state.queue.length, "queued")} · auto tracks can't be moved`)
+      .build();
   }
 
-  private renderLiked(session: ControlSession, state: PlayerStateResponse, userId: string): ControlMessagePayload {
+  private renderLiked(session: ControlSession, state: PlayerStateResponse, userId: string): ContainerBuilder {
     const likedTracks = this.manager.getLibraryStore().getLikedTracks(userId);
     const page = paginateItems(likedTracks, session.likedPage);
     session.likedPage = page.page;
-
-    const embed = new EmbedBuilder()
-      .setColor("#ff6b96")
-      .setTitle("❤️ Liked Tracks")
-      .setDescription(
-        page.items.length
-          ? page.items
-              .map((item, index) => {
-                return formatSelectedTrackLine(item.track, page.start + index + 1, session.selectedLikedTrackId === item.id);
-              })
-              .join("\n")
-          : "You have not liked any tracks yet.",
-      )
-      .setFooter({ text: `Favorites • page ${page.page + 1}/${page.totalPages}` });
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
 
     const menuCustomId = createCustomId(session.sessionId, "liked_select");
     const selectRow = page.items.length
@@ -1462,86 +1328,49 @@ export class DiscordControlPanelController {
             ),
         )
       : createDisabledSelect(menuCustomId, "No liked tracks yet");
+    const id = session.sessionId;
+    const nothingSelected = session.selectedLikedTrackId === null;
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder("idle")
+      .header("Library", "Liked tracks")
+      .text(
+        ...(page.items.length
+          ? page.items.map((item, index) =>
+              formatTrackListLine(item.track, page.start + index + 1, session.selectedLikedTrackId === item.id),
+            )
+          : ["You have not liked any tracks yet."]),
+      )
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
         selectRow,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "liked_prev"))
-            .setLabel("Prev")
-            .setEmoji("⬅️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page === 0),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "liked_next"))
-            .setLabel("Next")
-            .setEmoji("➡️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page >= page.totalPages - 1),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "liked_queue"))
-            .setLabel("Queue")
-            .setEmoji("➕")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(session.selectedLikedTrackId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "liked_unlike"))
-            .setLabel("Unlike")
-            .setEmoji("💔")
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(session.selectedLikedTrackId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "liked_save"))
-            .setLabel("Save")
-            .setEmoji("💾")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(session.selectedLikedTrackId === null),
+        createButtonRow(
+          createControlButton(id, "liked_prev", "Prev", ButtonStyle.Secondary, { disabled: page.page === 0 }),
+          createControlButton(id, "liked_next", "Next", ButtonStyle.Secondary, {
+            disabled: page.page >= page.totalPages - 1,
+          }),
+          createControlButton(id, "liked_queue", "Queue", ButtonStyle.Success, { disabled: nothingSelected }),
+          createControlButton(id, "liked_unlike", "Unlike", ButtonStyle.Danger, { disabled: nothingSelected }),
+          createControlButton(id, "liked_save", "Save", ButtonStyle.Secondary, { disabled: nothingSelected }),
         ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
+        createButtonRow(
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
+          createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary),
         ),
-      ],
-    };
+      )
+      .footnote(formatPageFootnote(page, likedTracks.length, "liked"))
+      .build();
   }
 
-  private renderHistory(session: ControlSession, state: PlayerStateResponse, userId: string): ControlMessagePayload {
+  private renderHistory(session: ControlSession, state: PlayerStateResponse, userId: string): ContainerBuilder {
     const history = this.manager.getLibraryStore().getHistory(userId, 100);
     const page = paginateItems(history, session.historyPage);
     session.historyPage = page.page;
 
     const selectedTrack = this.getSelectedHistoryTrack(userId, session);
-    const likeLabel = selectedTrack
+    const selectedIsLiked = selectedTrack
       ? this.manager.getLibraryStore().isTrackLiked(userId, trackIdentity(selectedTrack.track))
-        ? "Unlike Selected"
-        : "Like Selected"
-      : "Like Selected";
-
-    const embed = new EmbedBuilder()
-      .setColor("#8d8bff")
-      .setTitle("🕘 Listening History")
-      .setDescription(
-        page.items.length
-          ? page.items
-              .map((item, index) => {
-                return formatSelectedTrackLine(item.track, page.start + index + 1, session.selectedHistoryTrackId === item.id);
-              })
-              .join("\n")
-          : "Your listening history is empty.",
-      )
-      .setFooter({ text: `Recently played • page ${page.page + 1}/${page.totalPages}` });
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
+      : false;
 
     const menuCustomId = createCustomId(session.sessionId, "history_select");
     const selectRow = page.items.length
@@ -1556,81 +1385,46 @@ export class DiscordControlPanelController {
             ),
         )
       : createDisabledSelect(menuCustomId, "No history yet");
+    const id = session.sessionId;
+    const nothingSelected = session.selectedHistoryTrackId === null;
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder("idle")
+      .header("Library", "History")
+      .text(
+        ...(page.items.length
+          ? page.items.map((item, index) =>
+              formatTrackListLine(item.track, page.start + index + 1, session.selectedHistoryTrackId === item.id),
+            )
+          : ["Your listening history is empty."]),
+      )
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
         selectRow,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "history_prev"))
-            .setLabel("Prev")
-            .setEmoji("⬅️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page === 0),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "history_next"))
-            .setLabel("Next")
-            .setEmoji("➡️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page >= page.totalPages - 1),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "history_queue"))
-            .setLabel("Queue")
-            .setEmoji("➕")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(session.selectedHistoryTrackId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "history_toggle_like"))
-            .setLabel(likeLabel === "Unlike Selected" ? "Unlike" : "Like")
-            .setEmoji(likeLabel === "Unlike Selected" ? "💔" : "❤️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(session.selectedHistoryTrackId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "history_save"))
-            .setLabel("Save")
-            .setEmoji("💾")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(session.selectedHistoryTrackId === null),
+        createButtonRow(
+          createControlButton(id, "history_prev", "Prev", ButtonStyle.Secondary, { disabled: page.page === 0 }),
+          createControlButton(id, "history_next", "Next", ButtonStyle.Secondary, {
+            disabled: page.page >= page.totalPages - 1,
+          }),
+          createControlButton(id, "history_queue", "Queue", ButtonStyle.Success, { disabled: nothingSelected }),
+          createControlButton(id, "history_toggle_like", selectedIsLiked ? "Unlike" : "Like", ButtonStyle.Secondary, {
+            disabled: nothingSelected,
+          }),
+          createControlButton(id, "history_save", "Save", ButtonStyle.Secondary, { disabled: nothingSelected }),
         ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
+        createButtonRow(
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
+          createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary),
         ),
-      ],
-    };
+      )
+      .footnote(formatPageFootnote(page, history.length, "recent plays"))
+      .build();
   }
 
-  private renderPlaylists(session: ControlSession, state: PlayerStateResponse, userId: string): ControlMessagePayload {
+  private renderPlaylists(session: ControlSession, state: PlayerStateResponse, userId: string): ContainerBuilder {
     const playlists = this.manager.getLibraryStore().getPlaylists(userId);
     const page = paginateItems(playlists, session.playlistsPage);
     session.playlistsPage = page.page;
-
-    const embed = new EmbedBuilder()
-      .setColor("#49a8ff")
-      .setTitle("🗂️ Playlists")
-      .setDescription(
-        page.items.length
-          ? page.items
-              .map((playlist, index) => {
-                const marker = session.selectedPlaylistId === playlist.id ? "▸" : "•";
-                const body = session.selectedPlaylistId === playlist.id ? `**${truncate(playlist.name, 70)}**` : truncate(playlist.name, 70);
-                return `${marker} ${page.start + index + 1}. ${body}`;
-              })
-              .join("\n")
-          : "You have no playlists yet.",
-      )
-      .setFooter({ text: `Collections • page ${page.page + 1}/${page.totalPages}` });
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
 
     const menuCustomId = createCustomId(session.sessionId, "playlists_select");
     const selectRow = page.items.length
@@ -1638,63 +1432,42 @@ export class DiscordControlPanelController {
           new StringSelectMenuBuilder()
             .setCustomId(menuCustomId)
             .setPlaceholder("Select a playlist")
-            .addOptions(
-              page.items.map((playlist) => ({
-                label: truncate(playlist.name, 95),
-                value: String(playlist.id),
-                description: truncate(`Created ${new Date(playlist.created_at).toLocaleDateString()}`, 95),
-                default: session.selectedPlaylistId === playlist.id,
-              })),
-            ),
+            .addOptions(page.items.map((playlist) => createPlaylistOption(playlist, session.selectedPlaylistId))),
         )
       : createDisabledSelect(menuCustomId, "No playlists yet");
+    const id = session.sessionId;
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder("idle")
+      .header("Playlists", "Your playlists")
+      .text(
+        ...(page.items.length
+          ? page.items.map((playlist, index) =>
+              formatPlaylistListLine(playlist, page.start + index + 1, session.selectedPlaylistId),
+            )
+          : ["You have no playlists yet."]),
+      )
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
         selectRow,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlists_prev"))
-            .setLabel("Prev")
-            .setEmoji("⬅️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page === 0),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlists_next"))
-            .setLabel("Next")
-            .setEmoji("➡️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page >= page.totalPages - 1),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlists_open"))
-            .setLabel("Open")
-            .setEmoji("📂")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(session.selectedPlaylistId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlists_create_modal"))
-            .setLabel("Create")
-            .setEmoji("➕")
-            .setStyle(ButtonStyle.Primary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
+        createButtonRow(
+          createControlButton(id, "playlists_prev", "Prev", ButtonStyle.Secondary, { disabled: page.page === 0 }),
+          createControlButton(id, "playlists_next", "Next", ButtonStyle.Secondary, {
+            disabled: page.page >= page.totalPages - 1,
+          }),
+          createControlButton(id, "playlists_open", "Open", ButtonStyle.Success, {
+            disabled: session.selectedPlaylistId === null,
+          }),
+          createControlButton(id, "playlists_create_modal", "Create", ButtonStyle.Primary),
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
         ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
-        ),
-      ],
-    };
+        createButtonRow(createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary)),
+      )
+      .footnote(formatPageFootnote(page, playlists.length, "playlists"))
+      .build();
   }
 
-  private renderPlaylistTracks(session: ControlSession, state: PlayerStateResponse, userId: string): ControlMessagePayload {
+  private renderPlaylistTracks(session: ControlSession, state: PlayerStateResponse, userId: string): ContainerBuilder {
     const playlist = this.getSelectedPlaylist(userId, session);
     const tracks =
       session.selectedPlaylistId === null ? [] : this.manager.getLibraryStore().getPlaylistTracks(userId, session.selectedPlaylistId);
@@ -1702,27 +1475,9 @@ export class DiscordControlPanelController {
     session.playlistTracksPage = page.page;
 
     const selectedTrack = this.getSelectedPlaylistTrack(userId, session);
-    const likeLabel = selectedTrack
+    const selectedIsLiked = selectedTrack
       ? this.manager.getLibraryStore().isTrackLiked(userId, trackIdentity(selectedTrack.track))
-        ? "Unlike Selected"
-        : "Like Selected"
-      : "Like Selected";
-
-    const embed = new EmbedBuilder()
-      .setColor("#43d9bd")
-      .setTitle(`🎶 ${playlist ? truncate(playlist.name, 80) : "Playlist"}`)
-      .setDescription(
-        page.items.length
-          ? page.items
-              .map((item, index) => {
-                return formatSelectedTrackLine(item.track, page.start + index + 1, session.selectedPlaylistTrackItemId === item.id);
-              })
-              .join("\n")
-          : "This playlist has no tracks yet.",
-      )
-      .setFooter({ text: `Playlist tracks • page ${page.page + 1}/${page.totalPages}` });
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
+      : false;
 
     const menuCustomId = createCustomId(session.sessionId, "playlist_tracks_select");
     const selectRow = page.items.length
@@ -1737,88 +1492,50 @@ export class DiscordControlPanelController {
             ),
         )
       : createDisabledSelect(menuCustomId, "No tracks in this playlist");
+    const id = session.sessionId;
+    const nothingSelected = session.selectedPlaylistTrackItemId === null;
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder("idle")
+      .header("Playlists", playlist ? cardSafeText(playlist.name, CARD_HEADING_TITLE_MAX) : "Playlist")
+      .text(
+        ...(page.items.length
+          ? page.items.map((item, index) =>
+              formatTrackListLine(item.track, page.start + index + 1, session.selectedPlaylistTrackItemId === item.id),
+            )
+          : ["This playlist has no tracks yet."]),
+      )
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
         selectRow,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlist_tracks_prev"))
-            .setLabel("Prev")
-            .setEmoji("⬅️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page === 0),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlist_tracks_next"))
-            .setLabel("Next")
-            .setEmoji("➡️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page >= page.totalPages - 1),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlist_tracks_queue"))
-            .setLabel("Queue")
-            .setEmoji("➕")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(session.selectedPlaylistTrackItemId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlist_tracks_remove"))
-            .setLabel("Remove")
-            .setEmoji("🗑️")
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(session.selectedPlaylistTrackItemId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "playlist_tracks_toggle_like"))
-            .setLabel(likeLabel === "Unlike Selected" ? "Unlike" : "Like")
-            .setEmoji(likeLabel === "Unlike Selected" ? "💔" : "❤️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(session.selectedPlaylistTrackItemId === null),
+        createButtonRow(
+          createControlButton(id, "playlist_tracks_prev", "Prev", ButtonStyle.Secondary, { disabled: page.page === 0 }),
+          createControlButton(id, "playlist_tracks_next", "Next", ButtonStyle.Secondary, {
+            disabled: page.page >= page.totalPages - 1,
+          }),
+          createControlButton(id, "playlist_tracks_queue", "Queue", ButtonStyle.Success, { disabled: nothingSelected }),
+          createControlButton(id, "playlist_tracks_remove", "Remove", ButtonStyle.Danger, { disabled: nothingSelected }),
+          createControlButton(
+            id,
+            "playlist_tracks_toggle_like",
+            selectedIsLiked ? "Unlike" : "Like",
+            ButtonStyle.Secondary,
+            { disabled: nothingSelected },
+          ),
         ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
+        createButtonRow(
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
+          createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary),
         ),
-      ],
-    };
+      )
+      .footnote(formatPageFootnote(page, tracks.length, "tracks"))
+      .build();
   }
 
-  private renderPlaylistPicker(session: ControlSession, state: PlayerStateResponse, userId: string): ControlMessagePayload {
+  private renderPlaylistPicker(session: ControlSession, state: PlayerStateResponse, userId: string): ContainerBuilder {
     const playlists = this.manager.getLibraryStore().getPlaylists(userId);
     const page = paginateItems(playlists, session.playlistPickerPage);
     session.playlistPickerPage = page.page;
-
-    const embed = new EmbedBuilder()
-      .setColor("#43d9bd")
-      .setTitle("💾 Save to Playlist")
-      .setDescription(
-        session.pendingTrack
-          ? `**Pending track**\n${truncate(session.pendingTrack.title, 80)} • ${truncate(session.pendingTrack.author, 48)}`
-          : "There is no track waiting to be saved.",
-      )
-      .addFields({
-        name: `🗂️ Choose a playlist • page ${page.page + 1}/${page.totalPages}`,
-        value: page.items.length
-          ? page.items
-              .map((playlist, index) => {
-                const marker = session.selectedPickerPlaylistId === playlist.id ? "▸" : "•";
-                const body = session.selectedPickerPlaylistId === playlist.id ? `**${truncate(playlist.name, 70)}**` : truncate(playlist.name, 70);
-                return `${marker} ${page.start + index + 1}. ${body}`;
-              })
-              .join("\n")
-          : "You have no playlists yet.",
-        inline: false,
-      })
-      .setFooter({ text: "Choose where the selected track should land" });
-
-    this.appendStatusFields(embed, session.feedback, state.lastError);
 
     const menuCustomId = createCustomId(session.sessionId, "picker_select");
     const selectRow = page.items.length
@@ -1826,81 +1543,49 @@ export class DiscordControlPanelController {
           new StringSelectMenuBuilder()
             .setCustomId(menuCustomId)
             .setPlaceholder("Select a target playlist")
-            .addOptions(
-              page.items.map((playlist) => ({
-                label: truncate(playlist.name, 95),
-                value: String(playlist.id),
-                description: truncate(`Created ${new Date(playlist.created_at).toLocaleDateString()}`, 95),
-                default: session.selectedPickerPlaylistId === playlist.id,
-              })),
-            ),
+            .addOptions(page.items.map((playlist) => createPlaylistOption(playlist, session.selectedPickerPlaylistId))),
         )
       : createDisabledSelect(menuCustomId, "No playlists yet");
+    const id = session.sessionId;
+    const pendingTrack = session.pendingTrack;
 
-    return {
-      embeds: [embed],
-      components: [
+    return new CardBuilder("idle")
+      .header("Playlists", "Save to playlist")
+      .text(
+        pendingTrack
+          ? `**Track** ${cardSafeText(pendingTrack.title, CARD_HEADING_TITLE_MAX)} · ${cardSafeText(pendingTrack.author, CARD_LIST_AUTHOR_MAX)}`
+          : "There is no track waiting to be saved.",
+      )
+      .divider()
+      .text(
+        "**Choose a playlist**",
+        ...(page.items.length
+          ? page.items.map((playlist, index) =>
+              formatPlaylistListLine(playlist, page.start + index + 1, session.selectedPickerPlaylistId),
+            )
+          : ["You have no playlists yet."]),
+      )
+      .divider()
+      .status(session.feedback, state.lastError)
+      .actions(
         selectRow,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "picker_prev"))
-            .setLabel("Prev")
-            .setEmoji("⬅️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page === 0),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "picker_next"))
-            .setLabel("Next")
-            .setEmoji("➡️")
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(page.page >= page.totalPages - 1),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "picker_save"))
-            .setLabel("Save")
-            .setEmoji("💾")
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(session.pendingTrack === null || session.selectedPickerPlaylistId === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "picker_create_modal"))
-            .setLabel("Create")
-            .setEmoji("➕")
-            .setStyle(ButtonStyle.Primary)
-            .setDisabled(session.pendingTrack === null),
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "back"))
-            .setLabel("Back")
-            .setEmoji("↩️")
-            .setStyle(ButtonStyle.Secondary),
+        createButtonRow(
+          createControlButton(id, "picker_prev", "Prev", ButtonStyle.Secondary, { disabled: page.page === 0 }),
+          createControlButton(id, "picker_next", "Next", ButtonStyle.Secondary, {
+            disabled: page.page >= page.totalPages - 1,
+          }),
+          createControlButton(id, "picker_save", "Save", ButtonStyle.Success, {
+            disabled: pendingTrack === null || session.selectedPickerPlaylistId === null,
+          }),
+          createControlButton(id, "picker_create_modal", "Create", ButtonStyle.Primary, {
+            disabled: pendingTrack === null,
+          }),
+          createControlButton(id, "back", "Back", ButtonStyle.Secondary),
         ),
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(createCustomId(session.sessionId, "refresh"))
-            .setLabel("Refresh")
-            .setEmoji("✨")
-            .setStyle(ButtonStyle.Primary),
-        ),
-      ],
-    };
-  }
-
-  private appendStatusFields(embed: EmbedBuilder, feedback: string | null, lastError: string | null): void {
-    const callouts: string[] = [];
-
-    if (feedback) {
-      callouts.push(`> ✨ ${truncate(feedback, 900)}`);
-    }
-
-    if (lastError) {
-      callouts.push(`> ⚠️ ${truncate(lastError, 900)}`);
-    }
-
-    if (!callouts.length) {
-      return;
-    }
-
-    const existingDescription = embed.data.description ?? "";
-    const nextDescription = existingDescription ? `${existingDescription}\n\n${callouts.join("\n")}` : callouts.join("\n");
-    embed.setDescription(nextDescription);
+        createButtonRow(createControlButton(id, "refresh", "Refresh", ButtonStyle.Primary)),
+      )
+      .footnote(formatPageFootnote(page, playlists.length, "playlists"))
+      .build();
   }
 
   private async getContext(interaction: ControlInteraction, session: ControlSession): Promise<ControlContext> {
@@ -2140,34 +1825,30 @@ export class DiscordControlPanelController {
     interaction: Pick<ChatInputCommandInteraction | ButtonInteraction, "guildId" | "user" | "reply">,
   ): Promise<void> {
     if (!interaction.guildId) {
-      await interaction.reply({
-        content: "This command can only be used inside a Discord server.",
-        ephemeral: true,
+      const notice = buildNoticeCard({
+        section: CONTROL_SECTION,
+        title: "Server only",
+        message: "This command can only be used inside a Discord server.",
+        tone: "danger",
       });
+      await interaction.reply(cardReply(notice, "ephemeral"));
       return;
     }
 
     const session = this.sessions.create(interaction.user.id, interaction.guildId);
-    const payload = await this.renderPanel(session, interaction.user.id);
+    const card = await this.renderPanel(session, interaction.user.id);
 
-    await interaction.reply({
-      ...payload,
-      ephemeral: true,
-    });
+    await interaction.reply(cardReply(card, "ephemeral"));
   }
 
-  private async replyEphemeral(interaction: ControlInteraction, content: string): Promise<void> {
+  /** A private refusal or error, sent as its own message so the panel stays as it was. */
+  private async replyEphemeral(interaction: ControlInteraction, title: string, message: string): Promise<void> {
+    const notice = buildNoticeCard({ section: CONTROL_SECTION, title, message, tone: "danger" });
     if (interaction.deferred || interaction.replied) {
-      await interaction.followUp({
-        content,
-        ephemeral: true,
-      });
+      await interaction.followUp(cardReply(notice, "ephemeral"));
       return;
     }
 
-    await interaction.reply({
-      content,
-      ephemeral: true,
-    });
+    await interaction.reply(cardReply(notice, "ephemeral"));
   }
 }

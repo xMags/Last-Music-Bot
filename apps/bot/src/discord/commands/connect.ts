@@ -2,7 +2,10 @@ import { GuildMember, SlashCommandBuilder, type ChatInputCommandInteraction } fr
 
 import { userFacingMessage } from "../../api/errors";
 import type { PlayerManager } from "../../player/playerManager";
+import { buildNoticeCard, cardEdit, cardReply } from "../cardDesign";
 import type { Command } from "./Command";
+
+const VOICE_SECTION = "Voice";
 
 function getConnectErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -25,7 +28,13 @@ export const connectCommand: Command = {
 
   async execute(interaction: ChatInputCommandInteraction, playerManager: PlayerManager) {
     if (!interaction.guildId) {
-      await interaction.reply({ content: "This command can only be used in a server.", ephemeral: true });
+      const notice = buildNoticeCard({
+        section: VOICE_SECTION,
+        title: "Server only",
+        message: "This command can only be used in a server.",
+        tone: "danger",
+      });
+      await interaction.reply(cardReply(notice, "ephemeral"));
       return;
     }
 
@@ -33,7 +42,13 @@ export const connectCommand: Command = {
     const voiceChannel = member.voice.channel;
 
     if (!voiceChannel) {
-      await interaction.reply({ content: "You must be in a voice channel to use /connect.", ephemeral: true });
+      const notice = buildNoticeCard({
+        section: VOICE_SECTION,
+        title: "Join a voice channel",
+        message: "You must be in a voice channel to use /connect.",
+        tone: "danger",
+      });
+      await interaction.reply(cardReply(notice, "ephemeral"));
       return;
     }
 
@@ -41,9 +56,21 @@ export const connectCommand: Command = {
 
     try {
       await playerManager.connect(voiceChannel.id, interaction.guildId);
-      await interaction.editReply(`Connected to <#${voiceChannel.id}>.`);
+      const notice = buildNoticeCard({
+        section: VOICE_SECTION,
+        title: "Connected",
+        message: `Connected to <#${voiceChannel.id}>.`,
+        tone: "idle",
+      });
+      await interaction.editReply(cardEdit(notice));
     } catch (error) {
-      await interaction.editReply(getConnectErrorMessage(error));
+      const notice = buildNoticeCard({
+        section: VOICE_SECTION,
+        title: "Couldn't connect",
+        message: getConnectErrorMessage(error),
+        tone: "danger",
+      });
+      await interaction.editReply(cardEdit(notice));
     }
   },
 };

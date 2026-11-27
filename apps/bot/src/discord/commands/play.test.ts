@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { cardText, cardThumbnail } from "../testing/cardPayload";
 import { playCommand } from "./play";
 
 function createManager(state: { connected: boolean; selectedVoiceChannelId: string | null }) {
@@ -83,7 +84,7 @@ describe("playCommand", () => {
 
     expect(manager.connect).not.toHaveBeenCalled();
     expect(manager.enqueue).not.toHaveBeenCalled();
-    expect(interaction.editReply).toHaveBeenCalledWith(
+    expect(cardText(interaction.editReply.mock.calls[0]?.[0])).toContain(
       "I'm already playing in <#voice-2>. Join that channel to add songs.",
     );
   });
@@ -96,5 +97,9 @@ describe("playCommand", () => {
 
     expect(manager.connect).toHaveBeenCalledWith("voice-1", "guild-1");
     expect(manager.enqueue).toHaveBeenCalled();
+    const reply = interaction.editReply.mock.calls.at(-1)?.[0];
+    expect(cardText(reply)).toContain("Song Title");
+    expect(cardText(reply)).toContain("Artist Name");
+    expect(cardThumbnail(reply)).toBe("https://example.com/song.jpg");
   });
 });
