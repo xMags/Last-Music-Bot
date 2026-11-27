@@ -29,7 +29,7 @@ import {
   ANNOUNCE_TRACKS_SETTING_KEY,
   AUTOPLAY_ARTIST_ALBUM_LIMIT,
   AUTOPLAY_ARTIST_ALBUM_TRACK_ROUNDS,
-  AUTOPLAY_ENABLED_SETTING_KEY,
+  isAutoplaySettingOn,
   AUTOPLAY_RATE_LIMIT_COOLDOWN_MS,
   AUTOPLAY_REFRESH_DEBOUNCE_MS,
   AUTOPLAY_SKIP_EARLY_THRESHOLD_MS,
@@ -69,6 +69,7 @@ import { PlayerStore } from "../store/playerStore";
 import type { LibraryStore } from "../store/libraryStore";
 import { fetchGuildTextChannel } from "./guildTextChannel";
 import { VoiceIdleMonitor } from "./voiceIdleMonitor";
+import { YouTubeRadio } from "../recommendation/youtubeRadio";
 import { postVoiceIdleLeaveNotice } from "./voiceIdleNotice";
 import type {
   BatchEnqueueResult,
@@ -143,6 +144,8 @@ export class PlayerService implements MusicController {
   private ignoreNextTrackEnd = false;
   /** Leaves the voice channel once nobody has been listening for a while. */
   private readonly idleMonitor: VoiceIdleMonitor;
+  /** Autoplay source that needs no API keys: YouTube Music radio. */
+  private readonly youtubeRadio: YouTubeRadio;
   /** Songs that failed to play in a row; reset once a song produces audio. */
   private consecutivePlaybackFailures = 0;
   private ignoreNextTrackEndTimer: NodeJS.Timeout | null = null;
@@ -175,6 +178,7 @@ export class PlayerService implements MusicController {
       onIdle: () => this.leaveIdleVoiceChannel(),
       log: this.log,
     });
+    this.youtubeRadio = new YouTubeRadio(this.lavalink, this.log);
     this.autoplayRecommendationService = new AutoplayRecommendationService(
       this.libraryStore,
       this.spotifyCatalog,
@@ -1522,6 +1526,18 @@ export class PlayerService implements MusicController {
     }
 
     try {
+      const targetCount = options.targetCount ?? AUTOPLAY_TAIL_TARGET;
+      // Without Spotify keys the recommender has nothing to work with, so
+      // YouTube Music radio goes first; with them, radio is the fallback.
+      if (!this.spotifyCatalog.isConfigured()) {
+        const radioTracks = await this.buildRadioRecommendations(seedTrack, requester, targetCount);
+        if (radioTracks.length) {
+          this.lastAutoplayFailureKey = null;
+          this.lastAutoplayFailureAt = 0;
+          return radioTracks;
+        }
+      }
+
       const recommendations = await this.autoplayRecommendationService.recommendTail({
         guildId: this.activeGuildId,
         requester,
@@ -1540,6 +1556,13 @@ export class PlayerService implements MusicController {
         this.lastAutoplayFailureAt = 0;
         this.autoplayRateLimitedUntil = 0;
         return recommendations;
+      }
+
+      const radioTracks = await this.buildRadioRecommendations(seedTrack, requester, targetCount);
+      if (radioTracks.length) {
+        this.lastAutoplayFailureKey = null;
+        this.lastAutoplayFailureAt = 0;
+        return radioTracks;
       }
 
       const fallbackTrack = await this.resolveLegacyAutoplayTrack(seedTrack);
@@ -1950,9 +1973,40 @@ export class PlayerService implements MusicController {
     });
   }
 
+  /**
+   * Up to `targetCount` songs from the seed song's YouTube Music radio that
+   * have not played this session and are not already current or queued. They
+   * keep the seed's requester, so history and likes stay attributed.
+   */
+  private async buildRadioRecommendations(
+    seedTrack: TrackSummary,
+    requester: QueueActor,
+    targetCount: number,
+  ): Promise<TrackSummary[]> {
+    const related = await this.youtubeRadio.related(seedTrack);
+    const picked: TrackSummary[] = [];
+    const pickedKeys = new Set<string>();
+    for (const track of related) {
+      if (picked.length >= targetCount) break;
+      if (!this.isFreshLegacyAutoplayCandidate(track, seedTrack)) continue;
+      const keys = collectAutoplaySessionKeys(track);
+      if (keys.some((key) => pickedKeys.has(key))) continue;
+      keys.forEach((key) => pickedKeys.add(key));
+      picked.push({
+        ...track,
+        requestedByUserId: requester.userId,
+        requestedByUsername: requester.username,
+        requestedByAvatar: requester.avatar ?? null,
+        queueSource: "autoplay",
+        autoplaySeedTrackId: seedTrack.identifier ?? null,
+        recommendationReasons: ["YouTube Music radio"],
+      });
+    }
+    return picked;
+  }
+
   private isAutoplayEnabled(): boolean {
-    const settings = this.libraryStore.getGuildSettings(this.activeGuildId);
-    return settings[AUTOPLAY_ENABLED_SETTING_KEY] === "true";
+    return isAutoplaySettingOn(this.libraryStore.getGuildSettings(this.activeGuildId));
   }
 
   private async isRequesterInActiveVoiceChannel(userId: string): Promise<boolean> {

@@ -10,6 +10,11 @@ import type { QueueActor, TrackSummary } from "../types";
 export const DEFAULT_SESSION_VOLUME = 80;
 export const ANNOUNCE_TRACKS_SETTING_KEY = "announceTracks";
 export const AUTOPLAY_ENABLED_SETTING_KEY = "autoplayEnabled";
+
+/** Autoplay is on unless a server turned it off; YouTube Music radio needs no setup. */
+export function isAutoplaySettingOn(settings: Record<string, string>): boolean {
+  return settings[AUTOPLAY_ENABLED_SETTING_KEY] !== "false";
+}
 export const DEFAULT_VOICE_CHANNEL_SETTING_KEY = "defaultVoiceChannelId";
 export const DEFAULT_VOLUME_SETTING_KEY = "defaultVolume";
 export const LAST_BOUND_TEXT_CHANNEL_SETTING_KEY = "lastBoundTextChannelId";

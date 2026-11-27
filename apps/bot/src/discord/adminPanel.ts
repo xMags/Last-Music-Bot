@@ -13,6 +13,7 @@ import {
 
 import type { Logger } from "../logger";
 import { PlayerManager } from "../player/playerManager";
+import { isAutoplaySettingOn } from "../player/playerServiceHelpers";
 
 const ADMIN_PANEL_NAMESPACE = "adminpanel";
 const COMMAND_CHANNEL_SETTING_KEY = "defaultTextChannelId";
@@ -175,7 +176,7 @@ export class DiscordAdminPanelController {
       }
       case ADMIN_PANEL_IDS.toggleAutoplay: {
         const settings = store.getGuildSettings(guildId);
-        const enabled = settings[AUTOPLAY_ENABLED_SETTING_KEY] === "true";
+        const enabled = isAutoplaySettingOn(settings);
         store.setGuildSetting(guildId, AUTOPLAY_ENABLED_SETTING_KEY, enabled ? "false" : "true");
         return;
       }
@@ -197,7 +198,7 @@ export class DiscordAdminPanelController {
     const commandChannelId = settings[COMMAND_CHANNEL_SETTING_KEY] || null;
     const voiceChannelId = settings[DEFAULT_VOICE_CHANNEL_SETTING_KEY] || null;
     const announcementsEnabled = settings[ANNOUNCE_TRACKS_SETTING_KEY] !== "false";
-    const autoplayEnabled = settings[AUTOPLAY_ENABLED_SETTING_KEY] === "true";
+    const autoplayEnabled = isAutoplaySettingOn(settings);
     const defaultVolume = settings[DEFAULT_VOLUME_SETTING_KEY] || DEFAULT_VOLUME_FALLBACK;
 
     const embed = new EmbedBuilder()

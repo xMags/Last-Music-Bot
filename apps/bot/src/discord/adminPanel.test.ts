@@ -114,7 +114,7 @@ describe("DiscordAdminPanelController", () => {
     expect(interaction.reply.mock.calls[0]?.[0]?.components).toHaveLength(4);
     expect(
       interaction.reply.mock.calls[0]?.[0]?.components?.[2]?.components?.map((component: any) => component.data?.label),
-    ).toEqual(["Announce: On", "Autoplay: Off", "Clear Cmd Lock", "Clear Voice"]);
+    ).toEqual(["Announce: On", "Autoplay: On", "Clear Cmd Lock", "Clear Voice"]);
     expect(
       interaction.reply.mock.calls[0]?.[0]?.components?.[3]?.components?.map((component: any) => component.data?.label),
     ).toEqual(["Refresh"]);
@@ -140,14 +140,16 @@ describe("DiscordAdminPanelController", () => {
     expect(interaction.editReply).toHaveBeenCalled();
   });
 
-  it("toggles autoplay from the panel", async () => {
+  it("toggles autoplay from the panel, starting from on", async () => {
     const { controller, store } = createHarness();
-    const interaction = createButtonInteraction("adminpanel:toggle_autoplay");
 
-    await controller.handleInteraction(interaction as any);
+    await controller.handleInteraction(createButtonInteraction("adminpanel:toggle_autoplay") as any);
+    expect(store.getGuildSettings("guild-1").autoplayEnabled).toBe("false");
 
+    const second = createButtonInteraction("adminpanel:toggle_autoplay");
+    await controller.handleInteraction(second as any);
     expect(store.getGuildSettings("guild-1").autoplayEnabled).toBe("true");
-    expect(interaction.editReply).toHaveBeenCalled();
+    expect(second.editReply).toHaveBeenCalled();
   });
 
   it("clears the default voice channel from the panel", async () => {
