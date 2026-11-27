@@ -958,19 +958,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.queue-source-pill {
-  display: inline-flex;
-  align-items: center;
-  border-radius: var(--radius-pill);
-  padding: 1px 8px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  flex-shrink: 0;
-}
 
 .queue-requester {
   width: 24px;
@@ -2580,43 +2567,47 @@ label.settings-row-title { cursor: pointer; }
 }
 
 /* ── Home polish ───────────────────────────────────────────────────── */
-/* Hero: the brand glows, with the blurred artwork of what is playing on top
-   and a scrim that keeps the greeting readable over any cover. */
+/* Hero: clear liquid glass with no colour of its own. It frosts whatever is
+   behind it (the page's song-coloured background), with a bright rim, a
+   light sheen across the top and a soft shadow underneath. */
 .home-hero {
   min-height: 196px;
   align-items: flex-end;
   padding: 36px 40px;
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background:
-    radial-gradient(60% 120% at 100% 0%, rgba(255, 79, 158, 0.16), transparent 60%),
-    radial-gradient(50% 120% at 0% 100%, rgba(63, 224, 240, 0.14), transparent 60%),
-    linear-gradient(180deg, var(--surface), var(--bg-raised));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 20px 48px rgba(0, 0, 0, 0.38);
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.04) 100%);
+  /* No saturation boost: the glass shows the page behind it, not a richer tint of it. */
+  -webkit-backdrop-filter: blur(30px);
+  backdrop-filter: blur(30px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 24px rgba(255, 255, 255, 0.04),
+    0 24px 56px rgba(0, 0, 0, 0.32);
   isolation: isolate;
 }
-.home-hero::before { content: none; }
-.home-hero::after {
+/* The sheen: light catching the upper edge of the glass. */
+.home-hero::before {
   content: "";
+  position: absolute;
   inset: 0;
   width: auto;
   height: auto;
   border: 0;
-  border-radius: 0;
+  border-radius: inherit;
   z-index: 0;
-  background:
-    linear-gradient(90deg, rgba(7, 8, 15, 0.72) 0%, rgba(7, 8, 15, 0.38) 55%, rgba(7, 8, 15, 0.12) 100%),
-    linear-gradient(0deg, rgba(7, 8, 15, 0.5) 0%, transparent 60%);
-}
-.home-hero-backdrop {
-  position: absolute;
-  inset: -60px;
-  z-index: 0;
-  opacity: 0;
   pointer-events: none;
-  transition: opacity 0.7s ease;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 38%),
+    radial-gradient(120% 80% at 15% -20%, rgba(255, 255, 255, 0.12), transparent 60%);
 }
-.home-hero-backdrop.is-ready { opacity: 0.85; }
+.home-hero::after { content: none; }
+:root[data-theme="amoled"] .home-hero {
+  background: #0C0C10;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 /* The blurred artwork itself, shared by every backdrop (ambientBackdrop.js).
    Covers are stacked; the current one fades in over the previous one. */
 .ambient-backdrop-image {
@@ -2822,7 +2813,7 @@ label.settings-row-title { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) {
   .shelf-card-art, .track-card-art, .artist-card-art, .quick-pick,
-  .mood-tile, .home-quick-play-btn, .home-hero-backdrop { transition: none; }
+  .mood-tile, .home-quick-play-btn { transition: none; }
   .shelf-card:hover .shelf-card-art, .quick-pick:hover, .mood-tile:hover, .home-quick-play-btn:hover { transform: none; }
 }
 

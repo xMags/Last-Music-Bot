@@ -611,28 +611,18 @@ function renderGreeting(mixes = null) {
     document.getElementById("homeGreetingSubtitle").textContent = mixes.length
       ? `${mixes.length === 1 ? "Your mix is" : `${mixes.length} fresh mixes are`} ready, built from what you play.`
       : "What do you want to hear?";
-    const firstMixTrack = mixes[0]?.tracks?.find((track) => getArtworkUrl(track));
-    homeHeroFallbackArtwork = firstMixTrack ? getArtworkUrl(firstMixTrack) : null;
-    renderArtworkBackdrops();
   }
 }
 
-// Blurred artwork backdrops. The hero shows the current song's artwork, or
-// else the first mix's; the page-wide layer shows the current song's only.
-let homeHeroNowPlayingArtwork = null;
-let homeHeroFallbackArtwork = null;
-const homeHeroBackdrop = createAmbientBackdrop(
-  document.getElementById("homeHeroBackdrop"),
-  (url) => createArtworkImage(url, "ambient-backdrop-image", "eager"),
-);
+// The page-wide blurred background shows the current song's artwork.
+let nowPlayingArtwork = null;
 const appBackdrop = createAmbientBackdrop(
   document.getElementById("appAmbient"),
   (url) => createArtworkImage(url, "ambient-backdrop-image", "eager"),
 );
 
 function renderArtworkBackdrops() {
-  homeHeroBackdrop.show(homeHeroNowPlayingArtwork || homeHeroFallbackArtwork);
-  appBackdrop.show(homeHeroNowPlayingArtwork);
+  appBackdrop.show(nowPlayingArtwork);
 }
 
 function buildShelfCard(track, badge) {
@@ -882,9 +872,6 @@ function renderQueue(queue) {
   queue.forEach((track, index) => {
     const artworkUrl = getArtworkUrl(track);
     const isAutoplay = track.queueSource === "autoplay";
-    const autoplayReasons = Array.isArray(track.recommendationReasons) && track.recommendationReasons.length
-      ? ` • ${track.recommendationReasons.slice(0, 2).join(" · ")}`
-      : "";
     const avatarHash = track.requestedByAvatar
       || (state.user && track.requestedByUserId === state.user.userId ? state.user.avatar : null);
     const requesterAvatar = resolveDiscordAvatarUrl(track.requestedByUserId ?? null, avatarHash, 32);
@@ -925,15 +912,10 @@ function renderQueue(queue) {
     title.textContent = displayTrack(track).title;
     title.title = track.title;
 
-    if (isAutoplay) {
-      const autoplayPill = document.createElement("span");
-      autoplayPill.className = "queue-source-pill";
-      autoplayPill.textContent = "Autoplay";
-      item.querySelector(".queue-title-row").append(autoplayPill);
-    }
-
+    // Autoplay picks look like any other song; only their fixed position
+    // (no move buttons, no dragging) sets them apart.
     const meta = item.querySelector(".queue-track-meta");
-    meta.textContent = `${displayTrack(track).artist} • ${formatDuration(track.durationMs)}${isAutoplay ? autoplayReasons : ""}`;
+    meta.textContent = `${displayTrack(track).artist} • ${formatDuration(track.durationMs)}`;
     meta.title = track.requestedByUsername ? `${track.author} · Added by ${track.requestedByUsername}` : track.author;
 
     if (!showRequesters) {
@@ -1253,7 +1235,7 @@ function renderQueueNow(payload) {
   if (!current) {
     queueNowArtworkUrl = undefined;
     queueNow.art.replaceChildren();
-    homeHeroNowPlayingArtwork = null;
+    nowPlayingArtwork = null;
     renderArtworkBackdrops();
     return;
   }
@@ -1274,7 +1256,7 @@ function renderQueueNow(payload) {
     queueNow.art.replaceChildren(
       artworkUrl ? createArtworkImage(artworkUrl, "queue-now-image", "eager") : createMusicNotePlaceholder("queue-now-placeholder", 64),
     );
-    homeHeroNowPlayingArtwork = artworkUrl || null;
+    nowPlayingArtwork = artworkUrl || null;
     renderArtworkBackdrops();
   }
 }
