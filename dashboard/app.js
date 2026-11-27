@@ -47,11 +47,21 @@ import { createAmbientBackdrop } from "./app/ambientBackdrop.js";
 import { createFullPlayer } from "./app/fullPlayer.js";
 import { createPlayerSheets } from "./app/playerSheets.js";
 import { enhanceSelects } from "./app/selectMenu.js";
+import { marquee } from "./app/marquee.js";
 import { makeActivatable } from "./app/activatable.js";
 
 restoreCachedTheme();
 // Every dropdown opens the app's own menu instead of the browser's list.
 enhanceSelects();
+// The song playing now: one line each for title and artist, scrolling when too long.
+for (const id of [
+  "queueNowTitle", "queueNowMeta",
+  "currentTitle", "currentMeta",
+  "fullPlayerTitle", "fullPlayerArtist",
+  "lyricsSheetTitle", "lyricsSheetArtist",
+]) {
+  marquee(document.getElementById(id));
+}
 
 // ── Boot decision: show login or app ──────────────────────────────────
 function setLoginStatus(message = "", isError = false) {
