@@ -92,6 +92,8 @@ function extractTracks(result: any): unknown[] {
 // Music-video charts credit the uploading channel, which is often a record
 // label rather than an artist; those are not shown as artists.
 const LABEL_NAME_PATTERN = /\b(?:music|records?|recordings|series|entertainment|films?|studios?|label|productions?|media|tv|channel|official)\b/i;
+// One-word record labels the words above miss, common in Indian charts ("SagaHits", "Saregama Punjabi", "YRF").
+const LABEL_NAMES = /^(?:saregama\b.*|saga ?hits|\w+hits|yrf|tips(?: official)?|venus|eros now|lahari|aditya music|think music|white hill.*|desi music factory|geet mp3|speed records|zee music.*|t-?series.*)$/i;
 
 /** Every artist named in a credit such as "A, B", "A & B", "A and B" or "A and 2 more". */
 export function creditedArtists(author: string): string[] {
@@ -99,7 +101,7 @@ export function creditedArtists(author: string): string[] {
     .replace(/\s+and\s+\d+\s+more$/i, "")
     .split(/,|&|\s+and\s+|\s+x\s+|\s+feat\.?\s+|\s+ft\.?\s+/i)
     .map((name) => displayArtistName(name.trim()))
-    .filter((name) => name.length > 0 && !LABEL_NAME_PATTERN.test(name));
+    .filter((name) => name.length > 0 && !LABEL_NAME_PATTERN.test(name) && !LABEL_NAMES.test(name));
 }
 
 /** The first artist credited, or "" when the credit names only labels. */
