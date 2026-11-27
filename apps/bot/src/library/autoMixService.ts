@@ -3,6 +3,7 @@ import type { TrackSummary } from "../types";
 import {
   buildDailyMixes,
   buildDeepCutsMix,
+  buildJustAddedMix,
   buildLoopMix,
   buildThrowbackMix,
   topArtists,
@@ -13,7 +14,7 @@ import {
 
 type LibrarySource = {
   getHistorySince(userId: string, sinceIso: string, limit?: number): Play[];
-  getLikedTracks(userId: string): Array<{ track: TrackSummary }>;
+  getLikedTracks(userId: string): Array<{ track: TrackSummary; addedAt: string }>;
 };
 
 type ArtistSongsSource = {
@@ -47,7 +48,8 @@ export class AutoMixService {
     const now = this.now();
     const day = new Date(now).toISOString().slice(0, 10);
     const plays = this.library.getHistorySince(userId, new Date(now - HISTORY_WINDOW_MS).toISOString());
-    const liked = this.library.getLikedTracks(userId).map((item) => item.track);
+    const likedItems = this.library.getLikedTracks(userId);
+    const liked = likedItems.map((item) => item.track);
     const key = `${day}:${plays.length || liked.length ? "music" : "empty"}`;
 
     let entry = this.cache.get(userId);
@@ -56,13 +58,17 @@ export class AutoMixService {
         ...buildDailyMixes(plays, liked, day),
         buildLoopMix(plays, now),
         buildThrowbackMix(plays, now, day),
+        buildJustAddedMix(plays, likedItems),
       ].filter((mix): mix is AutoMix => mix !== null);
       entry = { key, mixes, deepCuts: null, deepCutsLoading: false };
       this.remember(userId, entry);
       this.loadDeepCuts(entry, plays, liked);
     }
 
-    return entry.deepCuts ? [...entry.mixes, entry.deepCuts] : entry.mixes;
+    if (!entry.deepCuts) return entry.mixes;
+    // Deep Cuts sits after On Loop, before the library mixes.
+    const at = entry.mixes.findIndex((mix) => mix.kind === "throwback" || mix.kind === "justadded");
+    return at === -1 ? [...entry.mixes, entry.deepCuts] : [...entry.mixes.slice(0, at), entry.deepCuts, ...entry.mixes.slice(at)];
   }
 
   private loadDeepCuts(entry: Entry, plays: Play[], liked: TrackSummary[]): void {
