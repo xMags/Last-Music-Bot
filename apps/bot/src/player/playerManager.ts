@@ -114,6 +114,12 @@ export class PlayerManager {
   async enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
     return this.getRef(guildId).enqueue(encodedTrack, undefined, actor);
   }
+  async enqueueNext(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).enqueueNext(encodedTrack, undefined, actor);
+  }
+  async playNow(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).playNow(encodedTrack, undefined, actor);
+  }
   async enqueueMany(encodedTracks: string[], guildId?: string, actor?: QueueActor): Promise<BatchEnqueueResult> {
     return this.getRef(guildId).enqueueMany(encodedTracks, undefined, actor);
   }

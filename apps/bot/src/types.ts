@@ -123,6 +123,10 @@ export interface MusicController {
   connect(voiceChannelId: string, guildId?: string): Promise<PlayerStateResponse>;
   disconnect(guildId?: string): Promise<PlayerStateResponse>;
   enqueue(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse>;
+  /** Queues a song to play right after the current one. */
+  enqueueNext(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse>;
+  /** Plays a song immediately in place of the current one. */
+  playNow(encodedTrack: string, guildId?: string, actor?: QueueActor): Promise<PlayerStateResponse>;
   enqueueMany(encodedTracks: string[], guildId?: string, actor?: QueueActor): Promise<BatchEnqueueResult>;
   pause(guildId?: string): Promise<PlayerStateResponse>;
   resume(guildId?: string): Promise<PlayerStateResponse>;

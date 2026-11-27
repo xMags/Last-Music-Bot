@@ -919,6 +919,41 @@ describe("PlayerService history attribution", () => {
     expect(state.queue).toEqual([]);
   });
 
+  it("puts a play-next song first and starts a play-now song right away", async () => {
+    const { service, lavalink } = await createService();
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+    await service.enqueue("encoded-later", undefined, { userId: "user-a", username: "Alice", avatar: null });
+
+    await service.enqueueNext("encoded-next", undefined, { userId: "user-b", username: "Bob", avatar: null });
+    let state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-track");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-next", "encoded-later"]);
+    expect(state.queue[0]?.requestedByUsername).toBe("Bob");
+
+    await service.playNow("encoded-now", undefined, { userId: "user-b", username: "Bob", avatar: null });
+    state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-now");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-next", "encoded-later"]);
+
+    // The replaced song's end must not skip the new one.
+    lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, createRawTrack("encoded-track"), { reason: "replaced" });
+    await delay(0);
+    expect((await service.getState()).current?.encodedTrack).toBe("encoded-now");
+  });
+
+  it("starts a play-next song when nothing is playing", async () => {
+    const { service } = await createService();
+
+    await service.enqueueNext("encoded-next", undefined, { userId: "user-a", username: "Alice", avatar: null });
+
+    const state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-next");
+    expect(state.queue).toEqual([]);
+  });
+
   it("skips only the song that failed, not the one after it", async () => {
     const { service, lavalink } = await createService();
 
