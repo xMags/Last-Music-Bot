@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RuntimeConfig } from "../config";
 import type {
@@ -769,6 +769,42 @@ describe("PlayerService history attribution", () => {
     expect(reconnectState.current?.title).toBe("Restored Song");
     expect(reconnectState.lastError).toBeNull();
     expect(lavalink.getPlayer("guild-1")?.playCalls).toBe(1);
+  });
+
+  it("hands cached voice details to a fresh Lavalink session and resumes the song", async () => {
+    const { service, lavalink } = await createService();
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+
+    const player = lavalink.getPlayer("guild-1") as any;
+    const updatePlayer = vi.fn().mockResolvedValue(undefined);
+    player.voice = { token: "voice-token", endpoint: "voice.discord.media", sessionId: "voice-session", channelId: "voice-1" };
+    player.node = { updatePlayer };
+    const playCallsBefore = player.playCalls;
+    const connectCallsBefore = player.connectCalls;
+
+    await service.recoverAfterSessionLoss();
+
+    expect(updatePlayer).toHaveBeenCalledWith(expect.objectContaining({
+      guildId: "guild-1",
+      playerOptions: {
+        voice: { token: "voice-token", endpoint: "voice.discord.media", sessionId: "voice-session", channelId: "voice-1" },
+      },
+    }));
+    expect(player.connectCalls).toBe(connectCallsBefore);
+    expect(player.playCalls).toBe(playCallsBefore + 1);
+    expect((await service.getState()).current?.encodedTrack).toBe("encoded-track");
+  });
+
+  it("asks Discord for new voice details when none are cached", async () => {
+    const { service, lavalink } = await createService();
+    const player = lavalink.getPlayer("guild-1") as any;
+    const connectCallsBefore = player.connectCalls;
+
+    await service.recoverAfterSessionLoss();
+
+    expect(player.connectCalls).toBe(connectCallsBefore + 1);
   });
 
   it("does not rejoin a voice session saved more than 30 minutes ago", async () => {

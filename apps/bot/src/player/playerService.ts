@@ -324,6 +324,58 @@ export class PlayerService implements MusicController {
   }
 
   /**
+   * Lavalink started a fresh session, so it no longer has this server's
+   * player. The bot is still in the voice channel on Discord's side, so the
+   * voice details it already holds are handed to the new session (as the
+   * library does when moving a player between nodes) and the current song
+   * resumes where it was. Without cached details, Discord is asked for new ones.
+   */
+  async recoverAfterSessionLoss(): Promise<void> {
+    await this.initialize();
+    await this.runExclusive(async () => {
+      if (!this.connected || !this.selectedVoiceChannelId) {
+        return;
+      }
+
+      const guildId = this.activeGuildId;
+      const player = this.lavalink.getPlayer(guildId);
+      if (!player) {
+        return;
+      }
+
+      const resumePositionMs = this.getCurrentPositionMs();
+      const voice = player.voice as { token?: string; endpoint?: string; sessionId?: string; channelId?: string } | undefined;
+      if (voice?.token && voice.endpoint && voice.sessionId && typeof player.node?.updatePlayer === "function") {
+        await player.node.updatePlayer({
+          guildId,
+          noReplace: false,
+          playerOptions: {
+            voice: {
+              token: voice.token,
+              endpoint: voice.endpoint,
+              sessionId: voice.sessionId,
+              channelId: voice.channelId ?? this.selectedVoiceChannelId,
+            },
+          },
+        });
+      } else {
+        await player.connect();
+      }
+
+      if (this.current && !this.paused) {
+        await this.playTrack(this.current, resumePositionMs);
+      } else {
+        await this.persistSnapshot();
+      }
+
+      this.log.info("Reconnected the player to a fresh Lavalink session.", {
+        guildId,
+        resumedTrack: Boolean(this.current && !this.paused),
+      });
+    });
+  }
+
+  /**
    * People in the bot's voice channel, not counting bots. Read from voice
    * states rather than `channel.members`: after a restart the gateway sends
    * voice states without member objects, and `channel.members` would skip
