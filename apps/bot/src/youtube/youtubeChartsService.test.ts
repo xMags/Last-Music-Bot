@@ -199,3 +199,14 @@ describe("YouTubeChartsService", () => {
     expect(later[0]?.tracks).toHaveLength(3);
   });
 });
+
+describe("creditedArtists", () => {
+  it("leaves out one-word record labels", () => {
+    expect(creditedArtists("SagaHits")).toEqual([]);
+    expect(creditedArtists("Saregama Punjabi")).toEqual([]);
+    expect(creditedArtists("YRF")).toEqual([]);
+    expect(creditedArtists("Arijit Singh, SagaHits")).toEqual(["Arijit Singh"]);
+    expect(creditedArtists("Shakira")).toEqual(["Shakira"]);
+    expect(creditedArtists("Yo Yo Honey Singh")).toEqual(["Yo Yo Honey Singh"]);
+  });
+});

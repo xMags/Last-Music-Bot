@@ -43,7 +43,8 @@ describe("buildDailyMixes", () => {
     const mixes = buildDailyMixes(plays, [], "2026-11-27");
 
     // Stone Arc has the most plays, so it leads Daily Mix 1.
-    expect(mixes.map((mix) => mix.title)).toEqual(["Daily Mix 1", "Daily Mix 2"]);
+    // Later mixes may reuse songs in a library this small; the first two are the real groups.
+    expect(mixes.slice(0, 2).map((mix) => mix.title)).toEqual(["Daily Mix 1", "Daily Mix 2"]);
     expect(new Set(mixes[0]!.tracks.map((t) => t.author))).toEqual(new Set(["Stone Arc"]));
     expect(new Set(mixes[1]!.tracks.map((t) => t.author))).toEqual(new Set(["Mira Sol", "Kilo Echo"]));
     expect(mixes[1]!.description).toMatch(/^(Mira Sol and Kilo Echo|Kilo Echo and Mira Sol)$/);
@@ -71,7 +72,22 @@ describe("buildDailyMixes", () => {
     const [mix] = buildDailyMixes(plays, [], "2026-11-27");
 
     expect(mix?.description).toBe("Mira Sol");
-    expect(mix?.tracks.every((t) => t.author === "Mira Sol")).toBe(true);
+    // Label uploads may fill the mix up, but are never named as its artists.
+    expect(mix?.tracks.filter((t) => t.author === "Mira Sol")).toHaveLength(5);
+  });
+
+  it("fills five mixes from a mid-sized library without repeating a song", () => {
+    const artists = ["Mira Sol", "Kilo Echo", "Stone Arc", "June Parallel", "Aurel Vey", "The Low Arcs", "Neon Harbor"];
+    const plays = artists.flatMap((artist, a) =>
+      session(a * 30 + 2, Array.from({ length: 7 }, (_, i) => track(`${a}-${i}`, artist))),
+    );
+
+    const mixes = buildDailyMixes(plays, [], "2026-11-27");
+    const all = mixes.flatMap((mix) => mix.tracks.map((t) => t.identifier));
+
+    expect(mixes.map((mix) => mix.title)).toEqual(["Daily Mix 1", "Daily Mix 2", "Daily Mix 3", "Daily Mix 4", "Daily Mix 5"]);
+    expect(new Set(all).size).toBe(all.length);
+    expect(mixes.every((mix) => mix.tracks.length >= 8)).toBe(true);
   });
 
   it("needs a few different songs before it makes a mix", () => {
@@ -145,5 +161,37 @@ describe("AutoMixService", () => {
     expect(second.map((mix) => mix.id)).toEqual(["daily-1", "deepcuts"]);
     expect(second[0]!.tracks).toEqual(first[0]!.tracks);
     expect(artistSongs.getArtistMix).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("buildDailyMixes with one big favourite", () => {
+  it("still makes five mixes when one artist group holds most of the library", () => {
+    const plays = session(2, [
+      ...Array.from({ length: 30 }, (_, i) => track(`big-${i}`, "Mira Sol")),
+      ...Array.from({ length: 12 }, (_, i) => track(`other-${i}`, i % 2 ? "Kilo Echo" : "Stone Arc")),
+    ]);
+
+    const mixes = buildDailyMixes(plays, [], "2026-11-27");
+
+    expect(mixes).toHaveLength(5);
+    const all = mixes.flatMap((mix) => mix.tracks.map((t) => t.identifier));
+    expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe("buildDailyMixes with a small library", () => {
+  it("still makes five mixes, each centred on a different artist", () => {
+    const artists = ["Mira Sol", "Kilo Echo", "Stone Arc", "June Parallel", "Aurel Vey", "Neon Harbor"];
+    const plays = artists.flatMap((artist, a) => session(a * 30 + 2, Array.from({ length: 4 }, (_, i) => track(`${a}-${i}`, artist))));
+
+    const mixes = buildDailyMixes(plays, [], "2026-11-27");
+
+    expect(mixes).toHaveLength(5);
+    const leads = mixes.map((mix) => mix.description.split(/,| and /)[0]);
+    expect(new Set(leads).size).toBe(5);
+    for (const mix of mixes) {
+      const ids = mix.tracks.map((t) => t.identifier);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
   });
 });

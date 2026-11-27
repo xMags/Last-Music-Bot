@@ -30,7 +30,10 @@ export type Play = { track: TrackSummary; playedAt: string };
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A gap this long between plays starts a new listening session. */
 const SESSION_GAP_MS = 45 * 60 * 1000;
-const MAX_DAILY_MIXES = 4;
+const MAX_DAILY_MIXES = 5;
+/** Songs per Daily Mix when the library has enough, and the least it may have. */
+const DAILY_MIX_TARGET = 15;
+const MIN_DAILY_TRACKS = 8;
 const ARTISTS_PER_DAILY_MIX = 4;
 export const AUTO_MIX_LENGTH = 25;
 const MIN_MIX_TRACKS = 5;
@@ -177,38 +180,120 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** Daily Mix 1-4: the top artist not yet used, with the artists played alongside them. */
+/**
+ * Daily Mix 1-5, each with its own songs (no song is in two Daily Mixes):
+ *  1. Artist groups: the top artist not yet used, with the artists played
+ *     alongside them.
+ *  2. Each group is topped up to the mix size with unused songs, the ones by
+ *     artists played alongside the group first.
+ *  3. When the groups run out, more mixes are made from the rest of the
+ *     library, each around its most played remaining artist, so a smaller
+ *     library still fills every mix.
+ * The mix size shrinks with the library (never below MIN_DAILY_TRACKS) so the
+ * songs stretch across all five mixes.
+ */
 export function buildDailyMixes(plays: Play[], liked: TrackSummary[], day: string): AutoMix[] {
-  const { artists } = collectStats(plays, liked);
+  const { songs: allSongs, artists } = collectStats(plays, liked);
   const pairs = coListening(plays);
-  const ranked = [...artists.values()].filter((artist) => artist.plays > 0).sort((left, right) => right.plays - left.plays || left.name.localeCompare(right.name));
-  const used = new Set<string>();
-  const mixes: AutoMix[] = [];
+  const ranked = [...artists.values()]
+    .filter((artist) => artist.plays > 0)
+    .sort((left, right) => right.plays - left.plays || left.name.localeCompare(right.name));
+  const target = Math.min(DAILY_MIX_TARGET, Math.max(MIN_DAILY_TRACKS, Math.floor(allSongs.size / MAX_DAILY_MIXES)));
+  const usedArtists = new Set<string>();
+  const usedSongs = new Set<string>();
+  const groups: Array<{ artists: ArtistStats[]; songs: SongStats[] }> = [];
 
+  const take = (songs: SongStats[]): SongStats[] => {
+    const taken = songs.filter((song) => !usedSongs.has(trackKey(song.track)));
+    for (const song of taken) usedSongs.add(trackKey(song.track));
+    return taken;
+  };
+  // How strongly a song's artist is played alongside a set of artists.
+  const affinity = (song: SongStats, keys: Set<string>): number => {
+    const key = leadArtistKey(song.track)?.key;
+    if (!key) return 0;
+    if (keys.has(key)) return 1_000;
+    let total = 0;
+    for (const other of keys) total += pairs.get(other)?.get(key) ?? 0;
+    return total;
+  };
+  const byAffinity = (keys: Set<string>) => (left: SongStats, right: SongStats) =>
+    affinity(right, keys) - affinity(left, keys) || right.plays - left.plays || Number(right.liked) - Number(left.liked);
+
+  // 1. Artist groups.
   for (const seed of ranked) {
-    if (mixes.length >= MAX_DAILY_MIXES) break;
-    if (used.has(seed.key)) continue;
-
-    const neighbours = [...(pairs.get(seed.key) ?? new Map()).entries()]
-      .filter(([key]) => !used.has(key) && artists.has(key))
+    if (groups.length >= MAX_DAILY_MIXES) break;
+    if (usedArtists.has(seed.key)) continue;
+    const neighbours = [...(pairs.get(seed.key) ?? new Map<string, number>()).entries()]
+      .filter(([key]) => !usedArtists.has(key) && artists.has(key))
       .sort((left, right) => right[1] - left[1])
       .slice(0, ARTISTS_PER_DAILY_MIX - 1)
       .map(([key]) => artists.get(key)!);
     const group = [seed, ...neighbours];
-    const songs = group.flatMap((artist) => [...artist.songs.values()]);
-    if (new Set(songs.map((song) => trackKey(song.track))).size < MIN_MIX_TRACKS) continue;
-
-    for (const artist of group) used.add(artist.key);
-    const id = `daily-${mixes.length + 1}`;
-    mixes.push({
-      id,
-      kind: "daily",
-      title: `Daily Mix ${mixes.length + 1}`,
-      description: joinNames(group.slice(0, 3).map((artist) => artist.name)),
-      tracks: pickSongs(songs, day, id),
-    });
+    const available = group.flatMap((artist) => [...artist.songs.values()]).filter((song) => !usedSongs.has(trackKey(song.track)));
+    if (new Set(available.map((song) => trackKey(song.track))).size < MIN_MIX_TRACKS) continue;
+    for (const artist of group) usedArtists.add(artist.key);
+    // At most a mix's worth, so leftover songs can still make the later mixes.
+    groups.push({ artists: group, songs: take(available.sort(byAffinity(new Set(group.map((a) => a.key)))).slice(0, target)) });
   }
-  return mixes;
+
+  // 2. Top each group up to the mix size.
+  for (const group of groups) {
+    const need = target - group.songs.length;
+    if (need <= 0) continue;
+    const keys = new Set(group.artists.map((artist) => artist.key));
+    const extra = [...allSongs.values()].filter((song) => !usedSongs.has(trackKey(song.track))).sort(byAffinity(keys)).slice(0, need);
+    group.songs.push(...take(extra));
+  }
+
+  // 3. More mixes from the rest of the library.
+  while (groups.length < MAX_DAILY_MIXES) {
+    const remaining = [...allSongs.values()].filter((song) => !usedSongs.has(trackKey(song.track)));
+    if (remaining.length < MIN_DAILY_TRACKS) break;
+    remaining.sort((left, right) => right.plays - left.plays || Number(right.liked) - Number(left.liked));
+    const seedKey = remaining.map((song) => leadArtistKey(song.track)?.key).find(Boolean);
+    const keys = new Set(seedKey ? [seedKey] : []);
+    const songs = take(remaining.sort(byAffinity(keys)).slice(0, target));
+    const counts = new Map<string, { artist: ArtistStats; count: number }>();
+    for (const song of songs) {
+      const key = leadArtistKey(song.track)?.key;
+      const artist = key ? artists.get(key) : undefined;
+      if (artist) counts.set(key!, { artist, count: (counts.get(key!)?.count ?? 0) + 1 });
+    }
+    const groupArtists = [...counts.values()].sort((left, right) => right.count - left.count).map((entry) => entry.artist);
+    groups.push({ artists: groupArtists, songs });
+  }
+
+  // 4. A small library cannot fill five mixes with different songs. The rest
+  //    are still made, from the whole library, each centred on a different
+  //    artist (songs may repeat across these mixes, never within one).
+  if (allSongs.size >= MIN_MIX_TRACKS) {
+    const seeds = ranked.map((artist) => artist.key);
+    const centred = new Set(groups.flatMap((group) => group.artists.slice(0, 1).map((artist) => artist.key)));
+    for (const seedKey of seeds) {
+      if (groups.length >= MAX_DAILY_MIXES) break;
+      if (centred.has(seedKey)) continue;
+      centred.add(seedKey);
+      const keys = new Set([seedKey]);
+      const songs = [...allSongs.values()].sort(byAffinity(keys)).slice(0, target);
+      const seed = artists.get(seedKey)!;
+      const others = [...new Set(songs.map((song) => leadArtistKey(song.track)?.key).filter((key): key is string => Boolean(key) && key !== seedKey))]
+        .map((key) => artists.get(key))
+        .filter((artist): artist is ArtistStats => Boolean(artist));
+      groups.push({ artists: [seed, ...others], songs });
+    }
+  }
+
+  return groups.map((group, index) => {
+    const id = `daily-${index + 1}`;
+    return {
+      id,
+      kind: "daily" as const,
+      title: `Daily Mix ${index + 1}`,
+      description: group.artists.length ? joinNames(group.artists.slice(0, 3).map((artist) => artist.name)) : "A little of everything you play",
+      tracks: pickSongs(group.songs, day, id),
+    };
+  });
 }
 
 /** On Loop: songs played at least three times in the last month, most played first. */
