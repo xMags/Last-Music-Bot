@@ -27,6 +27,8 @@ import {
 import { createPlaylistsDomain } from "./app/playlists.js";
 import { createYouTubeImport } from "./app/youtubeImport.js";
 import { applyTheme, restoreCachedTheme } from "./app/theme.js";
+import { createTrackMenu } from "./app/trackMenu.js";
+import { createHomeExtras } from "./app/homeExtras.js";
 
 restoreCachedTheme();
 
@@ -499,6 +501,7 @@ function buildTrackRow(track, actionHandler) {
   });
 
   row.dataset.encodedTrack = track.encodedTrack;
+  row.append(trackMenu.createMoreButton(track, row));
   return fragment;
 }
 
@@ -550,6 +553,8 @@ function buildShelfCard(track, badge) {
     badgeElement.textContent = badge;
     card.querySelector(".shelf-card-info").append(badgeElement);
   }
+
+  card.append(trackMenu.createMoreButton(track, card));
 
   // Click play button → append to queue
   const playBtn = card.querySelector(".shelf-play-btn");
@@ -616,6 +621,8 @@ async function loadHomeView() {
   const name = state.user?.username || "";
   greetingEl.textContent = `${getTimeGreeting()}${name ? ", " + name : ""}`;
 
+  void homeExtras.loadCharts();
+
   // Fetch suggestions
   try {
     const data = await fetchGuildJson("/api/home/suggestions");
@@ -639,6 +646,20 @@ async function loadHomeView() {
       track: item.track,
       badge: `${item.playCount} play${item.playCount !== 1 ? "s" : ""} this week`,
     }));
+
+    const mixes = Array.isArray(data.mixes) ? data.mixes : [];
+    homeExtras.renderStats(data.stats);
+    homeExtras.renderMixes(mixes);
+    homeExtras.renderRecentlyLiked(Array.isArray(data.recentlyLiked) ? data.recentlyLiked : []);
+
+    let playlists = [];
+    try {
+      await ensureLikedLibraryLoaded();
+      playlists = await ensurePlaylistsLoaded();
+    } catch {
+      // Quick picks fall back to what is already loaded.
+    }
+    homeExtras.renderQuickPicks({ likedTracks: state.likedTracks, mixes, playlists });
 
   } catch (err) {
     // Silently fail — shelves just stay hidden
@@ -1231,6 +1252,8 @@ async function loadHistoryView() {
         });
       }
 
+      row.querySelector(".history-actions").append(trackMenu.createMoreButton(item.track, row));
+
       row.querySelector(".queue-history-btn").addEventListener("click", async () => {
         try {
           await postGuildJson("/api/queue", { encodedTrack: item.track.encodedTrack });
@@ -1585,6 +1608,24 @@ const likedSelection = new SelectionManager("likedList", "likedSelectAll", "like
 const historySelection = new SelectionManager("historyList", "historySelectAll", "historySelectionCount", "historyPlaySelected");
 const playlistSelection = new SelectionManager("playlistDetailTracks", "playlistSelectAll", "playlistSelectionCount", "playlistPlaySelected");
 
+// Shared song menu (Play now / Play next / Add to queue / Like / Add to playlist).
+const trackMenu = createTrackMenu({
+  api: { postGuildJson },
+  isLiked: (track) => state.likedTrackIds.has(getTrackKey(track) || ""),
+  actions: {
+    refreshState,
+    toggleLike: (track) => toggleTrackLike(track),
+    addToPlaylist: (track) => promptAddToPlaylist(track),
+    showError: (message) => setErrorBanner(message),
+  },
+});
+
+const homeExtras = createHomeExtras({
+  api: { fetchJson, postGuildJson },
+  helpers: { buildShelfCard, createArtworkImage, createMusicNotePlaceholder, getArtworkUrl },
+  callbacks: { refreshState, showError: (message) => setErrorBanner(message) },
+});
+
 const playlistsDomain = createPlaylistsDomain({
   state,
   elements,
@@ -1607,6 +1648,7 @@ const playlistsDomain = createPlaylistsDomain({
     normalizeTrack,
     timeAgo,
     trackToLibraryPayload,
+    createTrackMoreButton: (track, host) => trackMenu.createMoreButton(track, host),
   },
   callbacks: {
     refreshState,
