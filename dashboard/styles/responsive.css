@@ -135,7 +135,8 @@
     grid-area: server;
     width: 100%;
   }
-  .server-picker-minimal select {
+  .server-picker-minimal select,
+  .server-picker-minimal .select-trigger {
     flex: 1 1 auto;
     width: 100%;
     max-width: none;
