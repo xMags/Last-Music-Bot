@@ -11,6 +11,7 @@ import { SpotifyEmbedPlaylistService } from "./spotify/spotifyEmbedPlaylistServi
 import { SpotifyPlaylistImportService } from "./spotify/spotifyPlaylistImportService";
 import { YouTubePlaylistImportService } from "./youtube/youtubePlaylistImportService";
 import { YouTubeChartsService } from "./youtube/youtubeChartsService";
+import { YouTubeMusicMatcher } from "./youtube/youtubeMusicMatcher";
 import { YouTubeChartsDirectory } from "./youtube/youtubeChartsDirectory";
 import { YouTubeDiscoveryService } from "./youtube/youtubeDiscoveryService";
 import { SpotifyPublicPlaylistService } from "./spotify/spotifyPublicPlaylistService";
@@ -50,6 +51,8 @@ async function main(): Promise<void> {
     config.youtubeMusicCharts ?? [],
     logger,
     new YouTubeChartsDirectory(logger),
+    Date.now,
+    new YouTubeMusicMatcher(lavalink, logger),
   );
   const youtubeDiscovery = new YouTubeDiscoveryService(lavalink, logger);
 

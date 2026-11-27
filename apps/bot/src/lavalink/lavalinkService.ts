@@ -129,6 +129,11 @@ export class LavalinkService {
     return this.executeSearch(this.toSearchQuery(query), guildId, "dashboard");
   }
 
+  /** A plain YouTube search, for when YouTube Music finds nothing. */
+  async searchYouTube(query: string, guildId?: string | null): Promise<any> {
+    return this.executeSearch({ query, source: "ytsearch" }, guildId, "dashboard");
+  }
+
   async searchRaw(query: string, guildId?: string | null, source = "autoplay"): Promise<any> {
     return this.executeSearch({ query }, guildId, source);
   }

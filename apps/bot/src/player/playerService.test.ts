@@ -1,3 +1,4 @@
+import { MessageFlags } from "discord.js";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -16,6 +17,7 @@ import { LibraryStore } from "../store/libraryStore";
 import { PlayerStore } from "../store/playerStore";
 import type { PersistedSnapshot, TrackSummary } from "../types";
 import { PlayerService } from "./playerService";
+import { cardButtons, cardText, hasFlag } from "../discord/testing/cardPayload";
 
 const sampleTrackInfo = {
   identifier: "track-1",
@@ -114,8 +116,12 @@ class FakePlayer {
     this.volumeCalls.push(volume);
   }
 
-  async play(payload: { position?: number }) {
+  /** Encoded tracks sent to Lavalink, in order. */
+  playedEncoded: string[] = [];
+
+  async play(payload: { position?: number; track?: { encoded?: string } }) {
     this.playCalls += 1;
+    if (payload.track?.encoded) this.playedEncoded.push(payload.track.encoded);
     const failure = this.playFailures.shift();
     if (failure) {
       throw failure;
@@ -154,6 +160,8 @@ class FakeLavalinkService {
   manager = new EventEmitter();
   private readonly players = new Map<string, FakePlayer>();
   readonly rawSearchCalls: Array<{ query: string; guildId?: string | null }> = [];
+  /** YouTube Music lookups for YouTube tracks, kept apart from autoplay searches. */
+  readonly musicMatchCalls: string[] = [];
   waitForNodeConnectionCalls = 0;
   spotifyAvailable = true;
   private readonly rawSearchResults = new Map<string, { tracks: any[] } | Error>();
@@ -193,7 +201,16 @@ class FakeLavalinkService {
     return { tracks: [] };
   }
 
-  async searchRaw(query: string, guildId?: string | null) {
+  async searchYouTube() {
+    return { tracks: [] };
+  }
+
+  async searchRaw(query: string, guildId?: string | null, source?: string) {
+    if (source === "youtube-music-match") {
+      this.musicMatchCalls.push(query);
+      const match = this.rawSearchResults.get(query);
+      return match instanceof Error ? { tracks: [] } : match ?? { tracks: [] };
+    }
     this.rawSearchCalls.push({ query, guildId });
     const result = this.rawSearchResults.get(query);
     if (result instanceof Error) {
@@ -734,6 +751,32 @@ describe("PlayerService history attribution", () => {
     expect(state.lastError).toBeNull();
   });
 
+  it("keeps a playing session playing after a restart and a paused one paused", async () => {
+    for (const savedPaused of [false, true]) {
+      const { service, lavalink } = await createService({
+        connected: false,
+        snapshot: {
+          guildId: "guild-1",
+          selectedVoiceChannelId: "voice-1",
+          connected: true,
+          paused: savedPaused,
+          volume: 55,
+          current: createTrackSummary(),
+          currentPositionMs: 30_000,
+          queue: [],
+          updatedAt: new Date().toISOString(),
+        },
+      });
+
+      const state = await service.getState();
+      const player = lavalink.getPlayer("guild-1");
+
+      expect(player?.playCalls).toBe(1);
+      expect(state.paused).toBe(savedPaused);
+      expect(state.playing).toBe(!savedPaused);
+    }
+  });
+
   it("skips restore cleanly after retry exhaustion and remains usable", async () => {
     const { service, lavalink } = await createService({
       connected: false,
@@ -881,9 +924,10 @@ describe("PlayerService history attribution", () => {
     await internal.leaveIdleVoiceChannel();
 
     expect((await service.getState()).connected).toBe(false);
-    expect(sent).toEqual([
-      { content: "Left <#voice-1> because nobody was listening for 10 minutes. Use /connect to bring me back." },
-    ]);
+    expect(sent).toHaveLength(1);
+    expect(hasFlag(sent[0] as any, MessageFlags.IsComponentsV2)).toBe(true);
+    expect(cardText(sent[0] as any)).toContain("Nobody was listening in <#voice-1> for 10 minutes.");
+    expect(cardText(sent[0] as any)).toContain("Use /connect to bring me back.");
   });
 
   it("limits discoverable voice channels to the configured guild voice lock", async () => {
@@ -994,6 +1038,70 @@ describe("PlayerService history attribution", () => {
     const order = state.queue.map((track) => track.encodedTrack);
     expect([...order].sort()).toEqual([...queued].sort());
     expect(order).not.toEqual(queued);
+  });
+
+  it("plays the YouTube Music version, falls back to YouTube on failure, then tries YouTube Music again", async () => {
+    const musicCover = "https://lh3.googleusercontent.com/song-cover=w1000-h1000";
+    const { service, lavalink } = await createService({
+      guildSettings: { autoplayEnabled: "false" },
+      rawSearchResults: {
+        "song title artist name": [
+          createRawTrack("encoded-music-song", { identifier: "music-song", duration: 181_000, artworkUrl: musicCover }),
+        ],
+      },
+    });
+
+    let state = await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    const player = lavalink.getPlayer("guild-1")!;
+    expect(player.playedEncoded.at(-1)).toBe("encoded-music-song");
+    expect(state.current?.identifier).toBe("music-song");
+    expect(state.current?.artworkUrl).toBe(musicCover);
+    expect(state.current?.requestedByUsername).toBe("Alice");
+
+    // The YouTube Music version fails: the YouTube version plays, and nothing is skipped.
+    lavalink.manager.emit("trackError", { guildId: "guild-1" }, { encoded: "encoded-music-song" }, { exception: { message: "blocked" } });
+    await delay(0);
+    state = await service.getState();
+    expect(player.playedEncoded.at(-1)).toBe("encoded-track");
+    expect(state.current?.encodedTrack).toBe("encoded-track");
+    expect(state.lastError).toBeNull();
+
+    // The next song starts with YouTube Music again.
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, { encoded: "encoded-track" }, { reason: "finished" });
+    await delay(0);
+    state = await service.getState();
+    expect(player.playedEncoded.at(-1)).toBe("encoded-music-song");
+    expect(state.current?.identifier).toBe("music-song");
+    expect(lavalink.musicMatchCalls).toEqual(["song title artist name"]);
+  });
+
+  it("keeps the YouTube version when YouTube Music has no matching song", async () => {
+    const { service, lavalink } = await createService({ guildSettings: { autoplayEnabled: "false" } });
+
+    const state = await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+
+    expect(lavalink.getPlayer("guild-1")?.playedEncoded.at(-1)).toBe("encoded-track");
+    expect(state.current?.artworkUrl).toBe("https://example.com/song.jpg");
+  });
+
+  it("moves a queued song by drag and drop, and refuses when the queue changed", async () => {
+    const { service, lavalink } = await createService({ guildSettings: { autoplayEnabled: "false" } });
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+    for (const encoded of ["encoded-a", "encoded-b", "encoded-c", "encoded-d"]) {
+      await service.enqueue(encoded, undefined, { userId: "user-a", username: "Alice", avatar: null });
+    }
+
+    const state = await service.moveQueueItem(3, 0, "encoded-d");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-d", "encoded-a", "encoded-b", "encoded-c"]);
+
+    // The caller saw a different song at that spot: nothing moves.
+    await expect(service.moveQueueItem(1, 3, "encoded-b")).rejects.toThrow("The queue changed");
+    await expect(service.moveQueueItem(0, 9, "encoded-d")).rejects.toThrow("can't be moved below");
+    const unchanged = await service.getState();
+    expect(unchanged.queue.map((track) => track.encodedTrack)).toEqual(["encoded-d", "encoded-a", "encoded-b", "encoded-c"]);
   });
 
   it("repeats the current song or the whole queue when asked", async () => {
@@ -2491,15 +2599,14 @@ describe("PlayerService history attribution", () => {
     await internal.sendNowPlayingMessage();
 
       expect(sent).toHaveLength(1);
-      const payload = sent[0] as {
-        embeds?: Array<{ data?: { description?: string; footer?: { text?: string } } }>;
-        components?: Array<{ components?: Array<{ data?: { label?: string } }> }>;
-      };
-      expect(payload.embeds?.[0]?.data?.description).toContain("0:00 / 3:00");
-      expect(payload.embeds?.[0]?.data?.description).toContain("...");
-      expect(payload.embeds?.[0]?.data?.description).toContain("●");
-      expect(payload.embeds?.[0]?.data?.footer).toBeUndefined();
-      expect(payload.components?.[0]?.components?.map((component) => component.data?.label)).toEqual([
+      const payload = sent[0] as any;
+      const text = cardText(payload);
+      expect(hasFlag(payload, MessageFlags.IsComponentsV2)).toBe(true);
+      expect(text).toContain("LAST MUSIC · NOW PLAYING");
+      expect(text).toContain("0:00 / 3:00");
+      expect(text).toContain("...");
+      expect(text).toContain("●");
+      expect(cardButtons(payload).map((button) => button.label)).toEqual([
         "Open Web Control",
         "Open Command Panel",
       ]);

@@ -37,6 +37,12 @@ export type ChartShelf = {
 export type ChartTile = { id: string; title: string };
 export type PopularArtist = { name: string; artworkUrl: string | null };
 
+/** YouTube Music covers for chart entries (see YouTubeMusicMatcher). */
+type CoverSource = {
+  peek(track: TrackSummary): TrackSummary | null | undefined;
+  find(track: TrackSummary): Promise<TrackSummary | null>;
+};
+
 type LavalinkSearchService = {
   searchRaw(query: string, guildId?: string | null, source?: string): Promise<unknown>;
 };
@@ -101,6 +107,7 @@ export class YouTubeChartsService {
   private readonly cache = new Map<string, { loadedAt: number; tracks: TrackSummary[] }>();
   /** One load per playlist at a time; concurrent page loads share it. */
   private readonly inFlight = new Map<string, Promise<TrackSummary[] | null>>();
+  private coverLookupRunning = false;
 
   constructor(
     private readonly lavalink: LavalinkSearchService,
@@ -108,6 +115,7 @@ export class YouTubeChartsService {
     private readonly log: Logger,
     private readonly directory: DirectorySource = { getDirectory: async () => EMPTY_DIRECTORY },
     private readonly now: () => number = Date.now,
+    private readonly covers: CoverSource | null = null,
   ) {}
 
   /** The chart shelves Home shows, in configured order, without duplicates. */
@@ -117,7 +125,36 @@ export class YouTubeChartsService {
       const tracks = await this.loadPlaylist(chart.playlistId);
       return tracks?.length ? { id: chart.playlistId, title: chart.title, tracks: tracks.slice(0, SHELF_LENGTH) } : null;
     }));
-    return loaded.filter((shelf): shelf is ChartShelf => shelf !== null);
+    const shelves = loaded.filter((shelf): shelf is ChartShelf => shelf !== null);
+    this.lookUpCovers(shelves.flatMap((shelf) => shelf.tracks));
+    return shelves.map((shelf) => ({ ...shelf, tracks: shelf.tracks.map((track) => this.withCover(track)) }));
+  }
+
+  /** A chart entry shown with its YouTube Music cover, once that is known. */
+  private withCover(track: TrackSummary): TrackSummary {
+    const match = this.covers?.peek(track);
+    return match?.artworkUrl ? { ...track, artworkUrl: match.artworkUrl } : track;
+  }
+
+  /**
+   * Finds YouTube Music covers for chart entries in the background, one at a
+   * time; Home shows them from its next load. Charts change slowly and the
+   * answers are cached, so this runs about once per chart refresh.
+   */
+  private lookUpCovers(tracks: TrackSummary[]): void {
+    const covers = this.covers;
+    if (!covers || this.coverLookupRunning) return;
+    const wanted = tracks.filter((track) => covers.peek(track) === undefined);
+    if (!wanted.length) return;
+
+    this.coverLookupRunning = true;
+    void (async () => {
+      try {
+        for (const track of wanted) await covers.find(track);
+      } finally {
+        this.coverLookupRunning = false;
+      }
+    })();
   }
 
   /** The region's genre and language charts, for Explore; only when "auto" is on. */

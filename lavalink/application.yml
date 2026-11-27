@@ -23,8 +23,12 @@ lavalink:
 
 plugins:
   lavasrc:
+    # Spotify songs are played from YouTube Music first (the song, not a
+    # video), and from YouTube only when YouTube Music has no match.
     providers:
-      - "ytsearch:%ISRC%"
+      - "ytmsearch:\"%ISRC%\""
+      - "ytmsearch:%QUERY%"
+      - "ytsearch:\"%ISRC%\""
       - "ytsearch:%QUERY%"
     sources:
       spotify: true
