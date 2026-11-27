@@ -14,6 +14,8 @@ import {
   POLL_INTERVAL_MS,
   buildDiscordAvatarUrl,
   createEmptyState,
+  displayArtist,
+  displayTitle,
   formatDuration,
   getInitials,
   getArtworkUrl,
@@ -453,7 +455,7 @@ function buildTrackRow(track, actionHandler) {
   const artContainer = fragment.querySelector(".track-card-art");
   const trackKey = getTrackKey(track);
 
-  title.textContent = track.title;
+  title.textContent = displayTitle(track.title);
   title.title = track.title;
 
   const artworkUrl = getArtworkUrl(track);
@@ -540,11 +542,11 @@ function buildShelfCard(track, badge) {
   }
 
   const title = card.querySelector(".shelf-card-title");
-  title.textContent = track.title;
+  title.textContent = displayTitle(track.title);
   title.title = track.title;
 
   const meta = card.querySelector(".shelf-card-meta");
-  meta.textContent = track.author;
+  meta.textContent = displayArtist(track.author);
   meta.title = track.author;
 
   if (badge) {
@@ -598,23 +600,25 @@ function populateShelf(carouselId, shelfId, items, mapFn) {
   }
 }
 
-async function loadHomeView() {
-  // Restore home shelves and hero (may have been hidden by search)
-  const shelvesContainer = document.getElementById("homeShelvesContainer");
-  const homeHero = document.getElementById("homeHero");
-  if (shelvesContainer) shelvesContainer.style.display = "";
-  if (homeHero) homeHero.style.display = "";
-  document.getElementById("viewHome")?.classList.remove("is-searching");
+async function loadHomeView({ keepSearch = false } = {}) {
+  // A search switches to Home itself and must keep its query and results.
+  if (!keepSearch) {
+    // Restore home shelves and hero (may have been hidden by search)
+    const shelvesContainer = document.getElementById("homeShelvesContainer");
+    const homeHero = document.getElementById("homeHero");
+    if (shelvesContainer) shelvesContainer.style.display = "";
+    if (homeHero) homeHero.style.display = "";
+    document.getElementById("viewHome")?.classList.remove("is-searching");
 
-  // Hide search results section
-  if (elements.searchResultsSection) {
-    elements.searchResultsSection.style.display = "none";
+    if (elements.searchResultsSection) {
+      elements.searchResultsSection.style.display = "none";
+    }
+
+    // Clear search input and results when returning to Home
+    if (elements.searchInput) elements.searchInput.value = "";
+    if (elements.searchFeedback) elements.searchFeedback.textContent = "";
+    renderSearchResults([]);
   }
-
-  // Clear search input and results when returning to Home
-  if (elements.searchInput) elements.searchInput.value = "";
-  if (elements.searchFeedback) elements.searchFeedback.textContent = "";
-  renderSearchResults([]);
 
   // Set greeting
   const greetingEl = document.getElementById("homeGreeting");
@@ -707,10 +711,11 @@ async function quickShufflePlay() {
 }
 
 // ── Render Functions ───────────────────────────────────────────────────
-function renderSearchResults(results) {
+function renderSearchResults(results, query = "") {
   elements.searchResults.replaceChildren();
   if (!results.length) {
-    elements.searchResults.append(createEmptyState("No tracks found yet. Run a search above.", "grid-column: 1 / -1;"));
+    const message = query ? `Nothing found for “${query}”. Try different words or paste a link.` : "Search for a song, an artist, or paste a link.";
+    elements.searchResults.append(createEmptyState(message, "grid-column: 1 / -1;"));
     return;
   }
   for (const track of results) {
@@ -732,6 +737,8 @@ function renderQueue(queue) {
     elements.queueList.append(emptyState);
     return;
   }
+  // One avatar per row only says something when several people added songs.
+  const showRequesters = new Set(queue.map((track) => track.requestedByUserId ?? track.requestedByUsername ?? "")).size > 1;
   queue.forEach((track, index) => {
     const artworkUrl = getArtworkUrl(track);
     const isAutoplay = track.queueSource === "autoplay";
@@ -775,7 +782,7 @@ function renderQueue(queue) {
     }
 
     const title = item.querySelector(".queue-track-title");
-    title.textContent = track.title;
+    title.textContent = displayTitle(track.title);
     title.title = track.title;
 
     if (isAutoplay) {
@@ -786,10 +793,12 @@ function renderQueue(queue) {
     }
 
     const meta = item.querySelector(".queue-track-meta");
-    meta.textContent = `${track.author} • ${formatDuration(track.durationMs)}${isAutoplay ? autoplayReasons : ""}`;
-    meta.title = track.author;
+    meta.textContent = `${displayArtist(track.author)} • ${formatDuration(track.durationMs)}${isAutoplay ? autoplayReasons : ""}`;
+    meta.title = track.requestedByUsername ? `${track.author} · Added by ${track.requestedByUsername}` : track.author;
 
-    if (requesterAvatar) {
+    if (!showRequesters) {
+      requesterSlot.remove();
+    } else if (requesterAvatar) {
       const requesterImage = createDiscordAvatarImage(requesterAvatar, "queue-requester", "lazy");
       requesterImage.alt = track.requestedByUsername || "";
       requesterImage.title = `Added by ${track.requestedByUsername || "Unknown"}`;
@@ -890,7 +899,8 @@ function renderVoiceChannels(voiceChannels, selectedVoiceChannelId, viewerVoiceC
   filteredChannels.forEach((channel) => {
     const option = document.createElement("option");
     option.value = channel.id;
-    option.textContent = `${channel.name} (${channel.memberCount} listeners)`;
+    option.textContent = channel.memberCount > 0 ? `${channel.name} (${channel.memberCount})` : channel.name;
+    option.title = `${channel.memberCount} ${channel.memberCount === 1 ? "person" : "people"} in this channel`;
     elements.voiceChannelSelect.append(option);
   });
 
@@ -959,9 +969,9 @@ function renderState(payload) {
 
   // ── Track Info ──
   if (payload.current) {
-    if (elements.currentTitle) elements.currentTitle.textContent = payload.current.title;
+    if (elements.currentTitle) { elements.currentTitle.textContent = displayTitle(payload.current.title); elements.currentTitle.title = payload.current.title; }
     if (elements.currentMeta) {
-      elements.currentMeta.textContent = `${payload.current.author} • ${formatDuration(payload.current.durationMs)}`;
+      elements.currentMeta.textContent = `${displayArtist(payload.current.author)} • ${formatDuration(payload.current.durationMs)}`;
     }
     if (elements.timeTotal) elements.timeTotal.textContent = formatDuration(payload.current.durationMs);
     if (elements.timeCurrent) elements.timeCurrent.textContent = formatDuration(payload.currentPositionMs);
@@ -1097,9 +1107,9 @@ function renderQueueNow(payload) {
 
   const isPlaying = payload.playing && !payload.paused;
   queueNow.label.textContent = !payload.connected ? "Loaded" : isPlaying ? "Now playing" : "Paused";
-  queueNow.title.textContent = current.title;
+  queueNow.title.textContent = displayTitle(current.title);
   queueNow.title.title = current.title;
-  queueNow.meta.textContent = [current.author, current.requestedByUsername ? `Added by ${current.requestedByUsername}` : ""]
+  queueNow.meta.textContent = [displayArtist(current.author), current.requestedByUsername ? `Added by ${current.requestedByUsername}` : ""]
     .filter(Boolean)
     .join(" · ");
 
@@ -1287,8 +1297,9 @@ async function loadHistoryView() {
         row.insertBefore(createMusicNotePlaceholder("history-art", 24), row.querySelector(".history-info"));
       }
 
-      row.querySelector(".history-title").textContent = item.track.title;
-      row.querySelector(".history-meta").textContent = `${item.track.author} • ${formatDuration(item.track.durationMs)}`;
+      row.querySelector(".history-title").textContent = displayTitle(item.track.title);
+      row.querySelector(".history-title").title = item.track.title;
+      row.querySelector(".history-meta").textContent = `${displayArtist(item.track.author)} • ${formatDuration(item.track.durationMs)}`;
       row.querySelector(".history-time").textContent = timeAgo(item.playedAt);
 
       const likeButton = row.querySelector(".like-action-btn");
@@ -1530,7 +1541,7 @@ function switchSettingsTab(tabName) {
 }
 
 // ── Navigation ─────────────────────────────────────────────────────────
-function switchView(viewName) {
+function switchView(viewName, { keepSearch = false } = {}) {
   state.currentView = viewName;
 
   // Update sidebar active state
@@ -1572,7 +1583,7 @@ function switchView(viewName) {
   }
 
   // Load data for the view
-  if (viewName === "home") loadHomeView();
+  if (viewName === "home") loadHomeView({ keepSearch });
   if (viewName === "liked") loadLikedView();
   if (viewName === "history") loadHistoryView();
   if (viewName === "playlists") loadPlaylistsView();
@@ -1755,6 +1766,8 @@ const playlistsDomain = createPlaylistsDomain({
     clear: clearSpotifyImportDraft,
   },
   helpers: {
+    displayArtist,
+    displayTitle,
     createEmptyState,
     formatDuration,
     getArtworkUrl,
@@ -1837,7 +1850,7 @@ elements.searchForm.addEventListener("submit", async (event) => {
   if (!query) { setFeedback("Enter a search query first.", true); return; }
 
   // Switch to home view if not already
-  if (state.currentView !== "home") switchView("home");
+  if (state.currentView !== "home") switchView("home", { keepSearch: true });
 
   // Show search results section and hide home shelves/hero
   if (elements.searchResultsSection) elements.searchResultsSection.style.display = "block";
@@ -1847,14 +1860,17 @@ elements.searchForm.addEventListener("submit", async (event) => {
   if (homeHero) homeHero.style.display = "none";
   document.getElementById("viewHome")?.classList.add("is-searching");
 
-  setFeedback("Searching...");
+  const resultsTitle = elements.searchResultsSection?.querySelector(".section-title");
+  if (resultsTitle) resultsTitle.textContent = `Results for “${query}”`;
+  setFeedback("");
+  elements.searchResults.replaceChildren(createEmptyState("Searching…", "grid-column: 1 / -1;"));
   try {
     const payload = await fetchJson(`/api/search?q=${encodeURIComponent(query)}`);
     state.searchResults = payload.results;
-    renderSearchResults(payload.results);
-    setFeedback(`${payload.results.length} result(s) ready.`);
+    renderSearchResults(payload.results, query);
+    setFeedback(payload.results.length ? `${payload.results.length} song${payload.results.length === 1 ? "" : "s"}` : "");
   } catch (error) {
-    renderSearchResults([]);
+    renderSearchResults([], query);
     setFeedback(error.message || "Search failed.", true);
   }
 });

@@ -130,22 +130,37 @@ export class YouTubeChartsService {
   /** Artists who appear most across the chart shelves, best placed first. */
   async getPopularArtists(): Promise<PopularArtist[]> {
     const shelves = await this.getCharts();
-    const scores = new Map<string, { name: string; score: number; artworkUrl: string | null }>();
+    type Entry = { name: string; score: number; soloArtwork: string[]; sharedArtwork: string[] };
+    const scores = new Map<string, Entry>();
     for (const shelf of shelves) {
       shelf.tracks.forEach((track, index) => {
-        for (const name of creditedArtists(track.author)) {
+        const credited = creditedArtists(track.author);
+        for (const name of credited) {
           const key = name.toLowerCase();
-          const entry = scores.get(key) ?? { name, score: 0, artworkUrl: track.artworkUrl };
+          const entry = scores.get(key) ?? { name, score: 0, soloArtwork: [], sharedArtwork: [] };
           // Higher chart places count for more.
           entry.score += SHELF_LENGTH - index;
+          if (track.artworkUrl) {
+            (credited.length === 1 ? entry.soloArtwork : entry.sharedArtwork).push(track.artworkUrl);
+          }
           scores.set(key, entry);
         }
       });
     }
+
+    // Each artist gets a cover of their own: songs they sing alone first, and
+    // never a cover a higher-placed artist already shows. With none left the
+    // dashboard shows the artist's initial rather than a repeated cover.
+    const usedArtwork = new Set<string>();
     return [...scores.values()]
       .sort((left, right) => right.score - left.score)
       .slice(0, POPULAR_ARTIST_COUNT)
-      .map((entry) => ({ name: entry.name, artworkUrl: entry.artworkUrl }));
+      .map((entry) => {
+        const candidates = [...entry.soloArtwork, ...entry.sharedArtwork];
+        const artworkUrl = candidates.find((url) => !usedArtwork.has(url)) ?? null;
+        if (artworkUrl) usedArtwork.add(artworkUrl);
+        return { name: entry.name, artworkUrl };
+      });
   }
 
   /** A whole chart to play. Only charts Home offers can be loaded this way. */

@@ -106,9 +106,14 @@ button, input, select { font: inherit; color: inherit; }
   box-shadow: var(--focus-ring);
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+/* Chrome 121+ lets the standard properties override the ::-webkit-scrollbar
+   styles below and then draws the system scrollbar with arrow buttons, so they
+   are only for browsers without WebKit scrollbars (Firefox). */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
 }
 *::-webkit-scrollbar { width: 10px; height: 10px; }
 *::-webkit-scrollbar-track { background: transparent; }
