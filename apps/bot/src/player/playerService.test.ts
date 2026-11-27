@@ -1015,7 +1015,9 @@ describe("PlayerService history attribution", () => {
   });
 
   it("does not autoplay when the guild toggle is disabled", async () => {
-    const { service, lavalink, spotifyCatalog } = await createService();
+    const { service, lavalink, spotifyCatalog } = await createService({
+      guildSettings: { autoplayEnabled: "false" },
+    });
 
     await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
     lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
@@ -2130,29 +2132,41 @@ describe("PlayerService history attribution", () => {
     expect(player?.playCalls).toBe(2);
   });
 
-  it("disables autoplay gracefully when Spotify credentials are missing", async () => {
+  it("keeps playing from YouTube Music radio when Spotify credentials are missing", async () => {
+    const videoId = "abcDEF12345";
+    const radioUrl = `https://music.youtube.com/watch?v=${videoId}&list=RDAMVM${videoId}`;
     const { service, lavalink, spotifyCatalog } = await createService({
-      guildSettings: {
-        autoplayEnabled: "true",
-      },
       configOverrides: {
         spotifyClientId: null,
         spotifyClientSecret: null,
       },
       spotifyConfigured: false,
+      rawSearchResults: {
+        // The seed is not a YouTube video ID, so radio first finds its YouTube match.
+        "Song Title Artist Name": [createRawTrack("encoded-match", { identifier: videoId, sourceName: "youtube" })],
+        [radioUrl]: [
+          createRawTrack("encoded-match", { identifier: videoId }),
+          createRawTrack("encoded-radio-1", { identifier: "radioSong01", title: "Radio Song One", author: "Other Artist" }),
+          createRawTrack("encoded-radio-2", { identifier: "radioSong02", title: "Radio Song Two", author: "Third Artist" }),
+          createRawTrack("encoded-radio-long", { identifier: "radioMixLng", title: "One Hour Mix", duration: 3_600_000 }),
+        ],
+      },
     });
 
     await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
     lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
-    await delay(0);
+    await delay(250);
 
     lavalink.manager.emit("trackEnd", { guildId: "guild-1" });
-    await delay(0);
+    await delay(50);
 
     const state = await service.getState();
-    expect(state.current).toBeNull();
-    expect(state.lastError).toBeNull();
-    expect(lavalink.rawSearchCalls).toEqual([]);
+    expect(state.current?.encodedTrack).toBe("encoded-radio-1");
+    expect(state.current?.queueSource).toBe("autoplay");
+    expect(state.current?.requestedByUsername).toBe("Alice");
+    expect(state.current?.recommendationReasons).toEqual(["YouTube Music radio"]);
+    expect(state.queue.map((track) => track.encodedTrack)).not.toContain("encoded-radio-long");
+    expect(lavalink.rawSearchCalls.map((call) => call.query)).toContain(radioUrl);
     expect(spotifyCatalog.searchCalls).toEqual([]);
   });
 
