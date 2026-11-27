@@ -486,7 +486,7 @@
   flex-direction: column;
   border-radius: 16px;
   border: 1px solid var(--line);
-  background: #0B0D18;
+  background: var(--bg-raised);
   overflow: hidden;
 }
 .history-list > .empty-state { border-radius: 0; }
@@ -1334,7 +1334,7 @@
   align-items: center;
   gap: 16px 24px;
   padding: 12px 24px;
-  background: #0C0E19;
+  background: var(--bg-raised);
   z-index: 30;
 }
 
@@ -1454,7 +1454,7 @@
   gap: 8px;
   padding: 0 14px;
   color: var(--text-faint);
-  background: #121526;
+  background: var(--field);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
   min-width: 0;

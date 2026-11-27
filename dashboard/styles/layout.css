@@ -253,7 +253,7 @@
 .search-input-wrapper input {
   width: 100%;
   min-height: 48px;
-  background: #121526;
+  background: var(--field);
   border: 1px solid var(--line-strong);
   color: var(--text-main);
   font-size: 0.95rem;
