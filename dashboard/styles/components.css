@@ -2829,3 +2829,12 @@ label.settings-row-title { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .lyrics-line { transition: none; }
 }
+
+/* One card size everywhere on desktop: the Daily Mix size, 184px. */
+.shelf-card,
+.shelf-card.mix-card { flex: 0 0 184px; width: 184px; }
+.artist-card { flex: 0 0 184px; width: 184px; }
+.artist-card-art { width: 184px; height: 184px; }
+.track-grid,
+.playlist-grid,
+.mixes-grid { grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); }

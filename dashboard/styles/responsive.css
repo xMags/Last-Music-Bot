@@ -162,8 +162,15 @@
   .mood-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .mood-tile { min-height: 72px; padding: 12px; }
   .mood-tile-name { font-size: 0.95rem; }
-  .artist-card { flex-basis: 112px; width: 112px; }
-  .artist-card-art { width: 92px; height: 92px; }
+  /* Phone shelves: 142px cards, songs and mixes alike. */
+  .shelf-card,
+  .shelf-card.mix-card { flex-basis: 142px; width: 142px; }
+  .mix-cover-band { font-size: 13px; }
+  .artist-card { flex-basis: 142px; width: 142px; }
+  .artist-card-art { width: 142px; height: 142px; }
+  .track-grid,
+  .playlist-grid,
+  .mixes-grid { grid-template-columns: repeat(auto-fill, minmax(142px, 1fr)); }
   .home-welcome { padding: 20px; }
   .home-welcome h2 { font-size: 1.3rem; }
   .home-quick-play-btn { width: 100%; }
