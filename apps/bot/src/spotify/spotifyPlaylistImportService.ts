@@ -288,7 +288,9 @@ export class SpotifyPlaylistImportService implements SpotifyPlaylistImporter {
   }
 
   async importPlaylist(userId: string, url: string): Promise<SpotifyPlaylistImportResult> {
-    if (!this.spotifyCatalog.isConfigured()) {
+    // The public playlist page and embed readers need no Spotify app credentials,
+    // so import only becomes unavailable when no reader at all is present.
+    if (!this.spotifyCatalog.isConfigured() && !this.spotifyPublic && !this.spotifyEmbed) {
       throw new HttpError(503, "Spotify playlist import is not configured.");
     }
 
@@ -414,51 +416,55 @@ export class SpotifyPlaylistImportService implements SpotifyPlaylistImporter {
     const accessErrors: unknown[] = [];
     const linkedUserToken = this.spotifyAuth ? await this.spotifyAuth.getUserAccessToken(userId) : null;
     let fallbackMetadata: SpotifyCatalogPlaylist | null = null;
-    let sawFallbackEligibleFailure = false;
+    // Without app credentials the Web API cannot be asked at all, so the public
+    // readers are the only source and are always eligible.
+    let sawFallbackEligibleFailure = !this.spotifyCatalog.isConfigured();
 
-    try {
-      const playlist = await this.spotifyCatalog.getPlaylist(playlistId);
-      if (playlist && this.isUsablePlaylistSource(playlist)) {
-        return {
-          playlist,
-          sourceKind: "official",
-        };
-      }
+    if (this.spotifyCatalog.isConfigured()) {
+      try {
+        const playlist = await this.spotifyCatalog.getPlaylist(playlistId);
+        if (playlist && this.isUsablePlaylistSource(playlist)) {
+          return {
+            playlist,
+            sourceKind: "official",
+          };
+        }
 
-      if (!playlist) {
-        sawFallbackEligibleFailure = true;
-        accessErrors.push(
-          new HttpError(
-            404,
-            "Spotify could not access that playlist through the Web API.",
-          ),
-        );
-      } else if (!playlist.tracksAccessible) {
-        fallbackMetadata = playlist;
-        sawFallbackEligibleFailure = true;
-        accessErrors.push(
-          new HttpError(
-            404,
-            "Spotify exposed that playlist's name, but not its track list to the Web API. This usually happens with certain Spotify-managed, regional, or restricted public playlists.",
-          ),
-        );
-      } else if (playlist.total > 0 && !this.hasImportableTracks(playlist)) {
-        fallbackMetadata = playlist;
-        sawFallbackEligibleFailure = true;
-        accessErrors.push(
-          new HttpError(
-            404,
-            "Spotify exposed that playlist, but the Web API did not expose any playable track items for import.",
-          ),
-        );
+        if (!playlist) {
+          sawFallbackEligibleFailure = true;
+          accessErrors.push(
+            new HttpError(
+              404,
+              "Spotify could not access that playlist through the Web API.",
+            ),
+          );
+        } else if (!playlist.tracksAccessible) {
+          fallbackMetadata = playlist;
+          sawFallbackEligibleFailure = true;
+          accessErrors.push(
+            new HttpError(
+              404,
+              "Spotify exposed that playlist's name, but not its track list to the Web API. This usually happens with certain Spotify-managed, regional, or restricted public playlists.",
+            ),
+          );
+        } else if (playlist.total > 0 && !this.hasImportableTracks(playlist)) {
+          fallbackMetadata = playlist;
+          sawFallbackEligibleFailure = true;
+          accessErrors.push(
+            new HttpError(
+              404,
+              "Spotify exposed that playlist, but the Web API did not expose any playable track items for import.",
+            ),
+          );
+        }
+      } catch (error) {
+        this.log.warn("Spotify playlist import failed without authentication.", {
+          playlistId,
+          error: error instanceof Error ? `${error.message} (status: ${error instanceof SpotifyCatalogError ? error.statusCode : 'unknown'})` : String(error),
+        });
+        accessErrors.push(error);
+        sawFallbackEligibleFailure ||= this.isPublicFallbackEligibleError(error);
       }
-    } catch (error) {
-      this.log.warn("Spotify playlist import failed without authentication.", {
-        playlistId,
-        error: error instanceof Error ? `${error.message} (status: ${error instanceof SpotifyCatalogError ? error.statusCode : 'unknown'})` : String(error),
-      });
-      accessErrors.push(error);
-      sawFallbackEligibleFailure ||= this.isPublicFallbackEligibleError(error);
     }
 
     if (linkedUserToken) {

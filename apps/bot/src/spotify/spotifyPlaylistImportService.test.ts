@@ -737,4 +737,81 @@ describe("SpotifyPlaylistImportService", () => {
       message: "Spotify exposed this public playlist through its embed page, but none of its tracks could be resolved for playback.",
     });
   });
+
+  it("imports public playlists without Spotify app credentials and never calls the Web API", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-spotify-import-"));
+    store = new LibraryStore(path.join(tempDir, "library.db"));
+    store.initialize();
+
+    const webApiGetPlaylist = vi.fn(async () => null);
+    const publicPlaylist = createPlaylist([
+      { addedAt: null, kind: "track", track: createSpotifyTrack("track-1") },
+      { addedAt: null, kind: "track", track: createSpotifyTrack("track-2") },
+    ], { name: "90s Love Hits", snapshotId: null });
+    const lavalink = new FakeLavalink();
+    lavalink.setResponse("track-1", createSearchResult("track-1"));
+    lavalink.setResponse("track-2", createSearchResult("track-2"));
+
+    const service = new SpotifyPlaylistImportService(
+      { ...createCatalog(async () => null), isConfigured: () => false, getPlaylist: webApiGetPlaylist },
+      lavalink,
+      store,
+      createLogger(),
+      { getUserAccessToken: async () => null },
+      null,
+      createPublicCatalog(async () => publicPlaylist),
+    );
+
+    const result = await service.importPlaylist("user-a", "https://open.spotify.com/playlist/spotify-playlist-1");
+
+    expect(webApiGetPlaylist).not.toHaveBeenCalled();
+    expect(result.created).toBe(true);
+    expect(result.playlist.name).toBe("90s Love Hits");
+    expect(result.summary).toMatchObject({ totalTracks: 2, importedTracks: 2, skippedUnresolvable: 0 });
+  });
+
+  it("falls back to the embed page without credentials when the public page fails", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-spotify-import-"));
+    store = new LibraryStore(path.join(tempDir, "library.db"));
+    store.initialize();
+
+    const embedPlaylist = createPlaylist([
+      { addedAt: null, kind: "track", track: createSpotifyTrack("track-1") },
+    ]);
+    const lavalink = new FakeLavalink();
+    lavalink.setResponse("track-1", createSearchResult("track-1"));
+
+    const service = new SpotifyPlaylistImportService(
+      { ...createCatalog(async () => null), isConfigured: () => false },
+      lavalink,
+      store,
+      createLogger(),
+      null,
+      createEmbedCatalog(async () => embedPlaylist),
+      createPublicCatalog(async () => {
+        throw new Error("public page unavailable");
+      }),
+    );
+
+    const result = await service.importPlaylist("user-a", "https://open.spotify.com/playlist/spotify-playlist-1");
+
+    expect(result.summary.importedTracks).toBe(1);
+  });
+
+  it("reports import as not configured only when no playlist reader exists", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-spotify-import-"));
+    store = new LibraryStore(path.join(tempDir, "library.db"));
+    store.initialize();
+
+    const service = new SpotifyPlaylistImportService(
+      { ...createCatalog(async () => null), isConfigured: () => false },
+      new FakeLavalink(),
+      store,
+      createLogger(),
+    );
+
+    await expect(
+      service.importPlaylist("user-a", "https://open.spotify.com/playlist/spotify-playlist-1"),
+    ).rejects.toMatchObject({ statusCode: 503 });
+  });
 });
