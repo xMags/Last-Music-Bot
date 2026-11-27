@@ -643,14 +643,23 @@
             <p class="queue-now-meta" id="queueNowMeta"></p>
           </div>
         </section>
-        <div class="sidebar-header">
-          <h2>Up next</h2>
-          <button type="button" class="sidebar-action-btn" id="clearQueueButton" title="Clear upcoming queue">
-            Clear
-          </button>
+        <div class="panel-tabs" role="tablist" aria-label="Queue and lyrics">
+          <button type="button" class="panel-tab active" role="tab" id="panelTabQueue" aria-selected="true" aria-controls="panelQueue" data-panel-tab="queue">Up Next</button>
+          <button type="button" class="panel-tab" role="tab" id="panelTabLyrics" aria-selected="false" aria-controls="panelLyrics" data-panel-tab="lyrics" tabindex="-1">Lyrics</button>
         </div>
-        <div class="sidebar-scrollable">
-          <ul id="queueList" class="queue-list minimal-queue"></ul>
+        <div class="panel-pane" id="panelQueue" role="tabpanel" aria-labelledby="panelTabQueue">
+          <div class="sidebar-header">
+            <h2>Up next</h2>
+            <button type="button" class="sidebar-action-btn" id="clearQueueButton" title="Clear upcoming queue">
+              Clear
+            </button>
+          </div>
+          <div class="sidebar-scrollable">
+            <ul id="queueList" class="queue-list minimal-queue"></ul>
+          </div>
+        </div>
+        <div class="panel-pane hidden" id="panelLyrics" role="tabpanel" aria-labelledby="panelTabLyrics">
+          <div class="lyrics-body" id="lyricsBody" aria-live="off"></div>
         </div>
       </aside>
 

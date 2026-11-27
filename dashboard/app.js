@@ -39,6 +39,7 @@ import { createSearchSuggest } from "./app/searchSuggest.js";
 import { installCarouselArrows } from "./app/carouselArrows.js";
 import { createSettingsChanges } from "./app/settingsChanges.js";
 import { createMixesView } from "./app/mixesView.js";
+import { createLyricsPanel } from "./app/lyricsPanel.js";
 
 restoreCachedTheme();
 
@@ -1242,7 +1243,38 @@ function renderPlayerExtras(payload) {
   syncLikeButtons();
 }
 
+const lyricsPanel = createLyricsPanel({
+  api: { fetchGuildJson },
+  body: document.getElementById("lyricsBody"),
+  callbacks: { seekTo: (positionMs) => seekTo(positionMs) },
+});
+
+/** The right panel shows the queue or the lyrics. */
+function showPanelTab(name) {
+  const lyrics = name === "lyrics";
+  for (const tab of document.querySelectorAll(".panel-tab")) {
+    const selected = tab.dataset.panelTab === name;
+    tab.classList.toggle("active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  document.getElementById("panelQueue").classList.toggle("hidden", lyrics);
+  document.getElementById("panelLyrics").classList.toggle("hidden", !lyrics);
+  lyricsPanel.setVisible(lyrics);
+}
+document.querySelectorAll(".panel-tab").forEach((tab) => {
+  tab.addEventListener("click", () => showPanelTab(tab.dataset.panelTab));
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next = tab.dataset.panelTab === "queue" ? "lyrics" : "queue";
+    showPanelTab(next);
+    document.querySelector(`.panel-tab[data-panel-tab="${next}"]`)?.focus();
+  });
+});
+
 function renderNowPlaying(payload) {
+  lyricsPanel.update(payload);
   renderQueueNow(payload);
   renderPlayerExtras(payload);
 }

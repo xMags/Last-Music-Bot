@@ -6,6 +6,7 @@ import jwt, { JsonWebTokenError, type JwtPayload as StandardJwtPayload, type Sig
 import { ZodError, z } from "zod";
 
 import { BadRequestError, HttpError } from "./errors";
+import type { Lyrics } from "../lyrics/lyricsService";
 import { JsonlAuditLogger, type AuditPrimitive } from "../audit/jsonlAuditLogger";
 import type { RuntimeConfig } from "../config";
 import type { Logger } from "../logger";
@@ -182,6 +183,8 @@ export type CreateAppOptions = {
     getMoodMix(id: string): Promise<DiscoveryMix>;
     getArtistMix(name: string): Promise<DiscoveryMix>;
   };
+  /** Lyrics lookups; tests pass a fake, the app uses LRCLIB. */
+  lyrics?: { getLyrics(track: TrackSummary): Promise<Lyrics | null> };
   logger: Logger;
   dashboardPath: string;
 };
