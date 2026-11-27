@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ChartsDirectory } from "./youtubeChartsDirectory";
-import { leadArtist, YouTubeChartsService } from "./youtubeChartsService";
+import { creditedArtists, leadArtist, YouTubeChartsService } from "./youtubeChartsService";
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const GLOBAL_ID = "PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i";
@@ -34,10 +34,13 @@ function directory(overrides: Partial<ChartsDirectory> = {}) {
 }
 
 describe("leadArtist", () => {
-  it("credits the first artist of a shared credit", () => {
-    expect(leadArtist("T-Series and 2 more")).toBe("T-Series");
+  it("credits the first artist of a shared credit and skips labels", () => {
     expect(leadArtist("Shakira, Burna Boy")).toBe("Shakira");
     expect(leadArtist("Neon Harbor - Topic")).toBe("Neon Harbor");
+    expect(leadArtist("T-Series and 2 more")).toBe("");
+    expect(creditedArtists("Play DMF and RITO RIBA")).toEqual(["Play DMF", "RITO RIBA"]);
+    expect(creditedArtists("Universal Music India")).toEqual([]);
+    expect(creditedArtists("MONEY VERSE RECORDS and ARJN")).toEqual(["ARJN"]);
   });
 });
 

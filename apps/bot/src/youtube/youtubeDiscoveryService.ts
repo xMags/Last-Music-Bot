@@ -37,6 +37,10 @@ const CACHE_TTL_MS = 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
 const MIX_LENGTH = 25;
 const ARTIST_NAME_MAX = 100;
+// Searches also return hour-long DJ mixes and short clips; a mix of songs keeps
+// only song-length results.
+const MIN_SONG_MS = 60 * 1000;
+const MAX_SONG_MS = 10 * 60 * 1000;
 
 function summarize(raw: any): TrackSummary | null {
   const encodedTrack = raw?.encoded ?? raw?.encodedTrack;
@@ -71,6 +75,7 @@ function toMix(result: unknown): TrackSummary[] {
   for (const raw of extractTracks(result)) {
     const track = summarize(raw);
     if (!track || track.isStream) continue;
+    if (track.durationMs < MIN_SONG_MS || track.durationMs > MAX_SONG_MS) continue;
     const key = track.identifier || track.encodedTrack;
     if (seen.has(key)) continue;
     seen.add(key);

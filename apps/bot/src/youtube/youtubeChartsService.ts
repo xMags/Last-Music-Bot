@@ -79,10 +79,22 @@ function extractTracks(result: any): unknown[] {
   return [];
 }
 
-/** "Shakira, Burna Boy" and "T-Series and 2 more" both credit their first artist. */
+// Music-video charts credit the uploading channel, which is often a record
+// label rather than an artist; those are not shown as artists.
+const LABEL_NAME_PATTERN = /\b(?:music|records?|recordings|series|entertainment|films?|studios?|label|productions?|media|tv|channel|official)\b/i;
+
+/** Every artist named in a credit such as "A, B", "A & B", "A and B" or "A and 2 more". */
+export function creditedArtists(author: string): string[] {
+  return author
+    .replace(/\s+and\s+\d+\s+more$/i, "")
+    .split(/,|&|\s+and\s+|\s+x\s+|\s+feat\.?\s+|\s+ft\.?\s+/i)
+    .map((name) => displayArtistName(name.trim()))
+    .filter((name) => name.length > 0 && !LABEL_NAME_PATTERN.test(name));
+}
+
+/** The first artist credited, or "" when the credit names only labels. */
 export function leadArtist(author: string): string {
-  const first = author.replace(/\s+and\s+\d+\s+more$/i, "").split(/,|&| x | feat\.? | ft\.? /i)[0] ?? author;
-  return displayArtistName(first.trim());
+  return creditedArtists(author)[0] ?? "";
 }
 
 export class YouTubeChartsService {
@@ -121,13 +133,13 @@ export class YouTubeChartsService {
     const scores = new Map<string, { name: string; score: number; artworkUrl: string | null }>();
     for (const shelf of shelves) {
       shelf.tracks.forEach((track, index) => {
-        const name = leadArtist(track.author);
-        if (!name) return;
-        const key = name.toLowerCase();
-        const entry = scores.get(key) ?? { name, score: 0, artworkUrl: track.artworkUrl };
-        // Higher chart places count for more.
-        entry.score += SHELF_LENGTH - index;
-        scores.set(key, entry);
+        for (const name of creditedArtists(track.author)) {
+          const key = name.toLowerCase();
+          const entry = scores.get(key) ?? { name, score: 0, artworkUrl: track.artworkUrl };
+          // Higher chart places count for more.
+          entry.score += SHELF_LENGTH - index;
+          scores.set(key, entry);
+        }
       });
     }
     return [...scores.values()]
