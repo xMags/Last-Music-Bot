@@ -1,11 +1,23 @@
-// The richer parts of Home: quick-pick tiles, this week's stats, artist mixes,
-// recently liked songs and YouTube Music charts. app.js loads the data; this
-// module only renders it and plays whole collections.
+// The richer parts of Home: quick-pick tiles, auto mixes, recently liked
+// songs and YouTube Music charts. app.js loads the data; this module only
+// renders it and plays whole collections.
 
 const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"></path></svg>';
 const HEART_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z"></path></svg>';
 // Requests per batch call, matching the server's batch limit headroom.
 const BATCH_SIZE = 150;
+/** Each auto mix kind has a colour; Daily Mixes take turns through four. */
+const DAILY_MIX_COLORS = ["#3FE0F0", "#8B7BE8", "#FF4F9E", "#F5B971"];
+const MIX_KIND_COLORS = { loop: "#4ADE80", throwback: "#E3A15B", deepcuts: "#C084FC" };
+
+/** The accent colour of an auto mix. */
+export function mixColor(mix) {
+  if (mix?.kind === "daily") {
+    const number = Number(String(mix.id).replace("daily-", "")) || 1;
+    return DAILY_MIX_COLORS[(number - 1) % DAILY_MIX_COLORS.length];
+  }
+  return MIX_KIND_COLORS[mix?.kind] ?? DAILY_MIX_COLORS[0];
+}
 
 export function createHomeExtras({ api, helpers, callbacks }) {
   const el = (id) => document.getElementById(id);
@@ -97,10 +109,10 @@ export function createHomeExtras({ api, helpers, callbacks }) {
 
     for (const mix of mixes.slice(0, 3)) {
       grid.append(createQuickPick({
-        title: `${mix.artist} Mix`,
-        subtitle: `${mix.tracks.length} songs`,
+        title: mix.title,
+        subtitle: mix.description || `${mix.tracks.length} songs`,
         art: createArtTile(mix.tracks.map((track) => helpers.getArtworkUrl(track)), "quick-pick-art"),
-        onPlay: () => playCollection(mix.tracks.map((track) => track.encodedTrack), `${mix.artist} Mix`),
+        onPlay: () => playCollection(mix.tracks.map((track) => track.encodedTrack), mix.title),
       }));
     }
 
@@ -127,16 +139,32 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     el("quickPicks").classList.toggle("hidden", grid.children.length === 0);
   }
 
+  /** The cover of an auto mix: its songs' artwork with a coloured name band. */
+  function createMixCover(mix, className) {
+    const art = createArtTile(mix.tracks.map((track) => helpers.getArtworkUrl(track)), className);
+    art.classList.add("mix-cover");
+    art.style.setProperty("--mix-color", mixColor(mix));
+    const band = document.createElement("span");
+    band.className = "mix-cover-band";
+    band.textContent = mix.title;
+    art.append(band);
+    return art;
+  }
+
+  /** A mix card: the play button plays it, the rest of the card opens it. */
   function createMixCard(mix) {
     const card = document.createElement("div");
     card.className = "shelf-card mix-card";
-    const art = createArtTile(mix.tracks.map((track) => helpers.getArtworkUrl(track)), "shelf-card-art");
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-label", `Open ${mix.title}`);
+    const art = createMixCover(mix, "shelf-card-art");
     const overlay = document.createElement("div");
     overlay.className = "shelf-play-overlay";
     const play = document.createElement("button");
     play.type = "button";
     play.className = "shelf-play-btn";
-    play.setAttribute("aria-label", `Play ${mix.artist} Mix`);
+    play.setAttribute("aria-label", `Play ${mix.title}`);
     play.innerHTML = PLAY_ICON;
     overlay.append(play);
     art.append(overlay);
@@ -145,23 +173,33 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     info.className = "shelf-card-info";
     const title = document.createElement("span");
     title.className = "shelf-card-title";
-    title.textContent = `${mix.artist} Mix`;
+    title.textContent = mix.title;
     const meta = document.createElement("span");
     meta.className = "shelf-card-meta";
-    meta.textContent = `${mix.tracks.length} songs`;
+    meta.textContent = mix.description || `${mix.tracks.length} songs`;
+    meta.title = meta.textContent;
     info.append(title, meta);
     card.append(art, info);
 
-    const start = (event) => {
+    play.addEventListener("click", (event) => {
       event.stopPropagation();
-      void playCollection(mix.tracks.map((track) => track.encodedTrack), `${mix.artist} Mix`);
-    };
-    play.addEventListener("click", start);
-    card.addEventListener("click", start);
+      void playCollection(mix.tracks.map((track) => track.encodedTrack), mix.title);
+    });
+    const open = () => callbacks.openMix?.(mix.id);
+    card.addEventListener("click", open);
+    card.addEventListener("keydown", (event) => {
+      if (event.target === card && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        open();
+      }
+    });
     return card;
   }
 
+  let currentMixes = [];
+
   function renderMixes(mixes) {
+    currentMixes = Array.isArray(mixes) ? mixes : [];
     const shelf = el("shelfMixes");
     const carousel = el("carouselMixes");
     carousel.replaceChildren(...mixes.map(createMixCard));
@@ -361,6 +399,11 @@ export function createHomeExtras({ api, helpers, callbacks }) {
 
   return {
     createArtistCard,
+    createMixCard,
+    createMixCover,
+    mixColor,
+    getMixes: () => currentMixes,
+    playCollection,
     renderQuickPicks,
     renderMixes,
     renderRecentlyLiked,

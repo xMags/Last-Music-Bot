@@ -2489,3 +2489,268 @@ label.settings-row-title { cursor: pointer; }
 }
 .settings-discard-btn,
 .settings-savebar .settings-save-btn { white-space: nowrap; }
+
+/* Shelf rows run edge to edge: they extend through the page padding, so cards
+   scroll under the panel edges instead of being cut in the middle of the page.
+   The first card still lines up with the headings, and snapping keeps it there. */
+.scroll-area .shelf-carousel {
+  margin-inline: calc(-1 * var(--page-gutter, 0px));
+  padding-inline: var(--page-gutter, 0px);
+  scroll-padding-inline: var(--page-gutter, 0px);
+}
+
+/* ── Auto mixes ────────────────────────────────────────────────────── */
+/* Cover: the songs' artwork with a band in the mix's colour carrying its name. */
+.mix-cover { position: relative; }
+.mix-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 45%, color-mix(in srgb, var(--mix-color, var(--accent)) 55%, rgba(4, 5, 10, 0.85)) 100%);
+  pointer-events: none;
+}
+.mix-cover-band {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 1;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #FFFFFF;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  border-left: 3px solid var(--mix-color, var(--accent));
+  padding-left: 8px;
+}
+.mix-cover .shelf-play-overlay { z-index: 2; }
+.quick-pick-art.mix-cover .mix-cover-band { display: none; }
+
+/* The Mixes page */
+.mixes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 28px 20px;
+}
+.mixes-grid .shelf-card { width: auto; flex: none; }
+.mixes-grid.hidden, .mix-detail.hidden { display: none; }
+
+.mix-detail { display: flex; flex-direction: column; gap: 20px; }
+.mix-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mix-back svg { width: 16px; height: 16px; }
+.mix-back:hover { color: var(--text-main); background: var(--surface-2); }
+
+.mix-hero {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  padding: 20px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--mix-color) 26%, transparent), transparent 60%),
+    linear-gradient(180deg, var(--surface), var(--bg-raised));
+}
+.mix-hero-cover {
+  width: 200px;
+  height: 200px;
+  flex: 0 0 200px;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+.mix-hero-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mix-hero-cover .mix-cover-band { font-size: 20px; left: 14px; bottom: 14px; }
+.mix-hero-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mix-hero-eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--mix-color, var(--accent));
+}
+.mix-hero-title { font-size: 40px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
+.mix-hero-desc { font-size: 15px; color: var(--text-muted); }
+.mix-hero-desc:empty { display: none; }
+.mix-hero-meta { font-size: 13px; color: var(--text-faint); }
+.mix-hero-actions { display: flex; gap: 10px; margin-top: 10px; }
+.mix-play,
+.mix-shuffle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mix-play svg, .mix-shuffle svg { width: 18px; height: 18px; }
+.mix-shuffle { border: 1px solid var(--line-strong); background: var(--surface); color: var(--text-main); }
+.mix-shuffle:hover { background: var(--surface-2); }
+
+.mix-track-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+}
+.mix-track {
+  display: grid;
+  grid-template-columns: 28px 40px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.mix-track:hover, .mix-track:focus-visible { background: var(--surface-2); outline: none; }
+.mix-track-index { font-size: 13px; color: var(--text-faint); text-align: center; font-variant-numeric: tabular-nums; }
+.mix-track-art { width: 40px; height: 40px; border-radius: 6px; overflow: hidden; background: var(--surface-3); }
+.mix-track-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mix-track-text { display: flex; flex-direction: column; min-width: 0; }
+.mix-track-title { font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mix-track-artist { font-size: 12.5px; line-height: 18px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mix-track-duration { font-size: 13px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.mix-track .track-more-btn { position: static; opacity: 0.6; }
+.mix-track:hover .track-more-btn { opacity: 1; }
+
+@media (max-width: 768px) {
+  .mix-hero { flex-direction: column; align-items: flex-start; }
+  .mix-hero-cover { width: 160px; height: 160px; flex-basis: 160px; }
+  .mix-hero-title { font-size: 30px; }
+  .mix-track { grid-template-columns: 22px 40px minmax(0, 1fr) auto; }
+  .mix-track-duration { display: none; }
+}
+
+/* ── Home polish ───────────────────────────────────────────────────── */
+/* Hero: soft colour glows kept inside the card (no shapes cut off at its edge). */
+.home-hero {
+  padding: 32px 36px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(60% 120% at 100% 0%, rgba(255, 79, 158, 0.16), transparent 60%),
+    radial-gradient(50% 120% at 0% 100%, rgba(63, 224, 240, 0.14), transparent 60%),
+    linear-gradient(180deg, var(--surface), var(--bg-raised));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 16px 40px rgba(0, 0, 0, 0.3);
+}
+.home-hero::before,
+.home-hero::after { content: none; }
+.home-hero-content { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.home-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.home-hero-time-icon {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #F5B971;
+  box-shadow: 0 0 12px rgba(245, 185, 113, 0.6);
+}
+/* At night the sun becomes a crescent moon in the accent colour. */
+.home-hero-eyebrow[data-time="night"] .home-hero-time-icon {
+  background: transparent;
+  box-shadow: inset -4px -1px 0 0 var(--accent);
+  transform: rotate(-20deg);
+}
+.home-hero-greeting {
+  font-size: clamp(30px, 3.6vw, 44px);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-hero-subtitle { font-size: 15px; color: var(--text-muted); margin-top: 2px; }
+.home-quick-play-btn {
+  min-height: 46px;
+  padding: 0 22px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(63, 224, 240, 0.25);
+}
+
+/* Shelf cards: the cover lifts and the play button slides up on hover. */
+.shelf-card-art,
+.track-card-art,
+.artist-card-art { transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.15s ease; }
+@media (hover: hover) {
+  .shelf-card:hover .shelf-card-art,
+  .track-grid .track-card:hover .track-card-art {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
+  }
+  .artist-card:hover .artist-card-art { transform: scale(1.03); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5); }
+}
+.shelf-card-art .shelf-play-overlay { transition: opacity 0.18s ease; }
+.shelf-play-btn { transform: translateY(6px); transition: transform 0.18s ease, background 0.15s ease; }
+.shelf-card:hover .shelf-play-btn,
+.shelf-card:focus-within .shelf-play-btn { transform: none; }
+/* Room above each row so a lifted cover is not clipped by the row. */
+.home-shelf .shelf-carousel { padding-top: 6px; margin-top: -6px; }
+
+/* Chart ranks read as numbers, not as a third line of small text. */
+.home-chart .shelf-card-badge {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* Quick picks: softer surfaces and a gentle hover. */
+.quick-pick {
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--surface), var(--bg-raised));
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+@media (hover: hover) {
+  .quick-pick:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  }
+}
+
+@media (max-width: 768px) {
+  .home-hero { padding: 22px 20px; }
+  .home-hero-greeting { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shelf-card-art, .track-card-art, .artist-card-art, .quick-pick, .shelf-play-btn { transition: none; }
+  .shelf-card:hover .shelf-card-art, .quick-pick:hover { transform: none; }
+}
+
+/* The name sits at the top of the cover, clear of the play button at the bottom. */
+.mix-cover::after {
+  background: linear-gradient(0deg, transparent 50%, color-mix(in srgb, var(--mix-color, var(--accent)) 55%, rgba(4, 5, 10, 0.85)) 100%);
+}
+.mix-cover-band { top: 10px; bottom: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mix-hero-cover .mix-cover-band { top: 14px; bottom: auto; }

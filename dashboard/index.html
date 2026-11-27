@@ -154,8 +154,9 @@
             <!-- Hero Greeting -->
             <div class="home-hero glass-panel" id="homeHero">
               <div class="home-hero-content">
-                <h1 class="home-hero-greeting" id="homeGreeting">Good evening</h1>
-                <p class="home-hero-subtitle">What do you want to listen to?</p>
+                <p class="home-hero-eyebrow" id="homeGreetingTime"><span class="home-hero-time-icon" aria-hidden="true"></span><span id="homeGreetingTimeText">Good evening</span></p>
+                <h1 class="home-hero-greeting" id="homeGreeting">Welcome back</h1>
+                <p class="home-hero-subtitle" id="homeGreetingSubtitle">What do you want to listen to?</p>
               </div>
               <button class="accent-btn home-quick-play-btn" id="homeQuickPlay" title="Shuffle your top tracks">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
@@ -182,8 +183,13 @@
                 <h2 class="home-tier-title" id="tierForYou">For you</h2>
 
                 <div class="home-shelf" id="shelfMixes" data-home-shelf="mixes">
-                  <h3 class="shelf-title">Your mixes</h3>
-                  <p class="shelf-subtitle">Made from the artists you play most</p>
+                  <div class="shelf-header">
+                    <div>
+                      <h3 class="shelf-title">Your mixes</h3>
+                      <p class="shelf-subtitle">Made from what you play, fresh every day</p>
+                    </div>
+                    <button type="button" class="shelf-see-all" data-see-view="mixes">See all</button>
+                  </div>
                   <div class="shelf-carousel" id="carouselMixes"></div>
                 </div>
 
@@ -248,7 +254,7 @@
 
                 <div class="home-shelf" id="shelfRecentlyLiked" data-home-shelf="recentlyLiked">
                   <h3 class="shelf-title">Recently added</h3>
-                  <p class="shelf-subtitle">Songs you saved lately</p>
+                  <p class="shelf-subtitle">New to your library: played, liked or saved</p>
                   <div class="shelf-carousel" id="carouselRecentlyLiked"></div>
                 </div>
               </section>
@@ -331,6 +337,17 @@
           </section>
 
           <!-- Playlists View -->
+          <section class="view-section" id="viewMixes">
+            <div class="content-section">
+              <header class="settings-head">
+                <h2 class="section-title">Your mixes</h2>
+                <p class="settings-lead">Made from what you play and like, and refreshed every day.</p>
+              </header>
+              <div class="mixes-grid" id="mixesGrid"></div>
+              <div class="mix-detail hidden" id="mixDetail"></div>
+            </div>
+          </section>
+
           <section class="view-section" id="viewPlaylists">
             <div class="content-section">
               <div class="playlist-header">
