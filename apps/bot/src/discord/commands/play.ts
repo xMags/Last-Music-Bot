@@ -1,5 +1,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, GuildMember } from "discord.js";
 import { Command } from "./Command";
+import { userFacingMessage } from "../../api/errors";
+import type { Logger } from "../../logger";
 import { PlayerManager } from "../../player/playerManager";
 
 export const playCommand: Command = {
@@ -10,7 +12,7 @@ export const playCommand: Command = {
       option.setName("query").setDescription("Song name or URL").setRequired(true)
     ),
 
-  async execute(interaction: ChatInputCommandInteraction, playerManager: PlayerManager) {
+  async execute(interaction: ChatInputCommandInteraction, playerManager: PlayerManager, log: Logger) {
     if (!interaction.guildId) {
       await interaction.reply({ content: "This command can only be used in a server.", ephemeral: true });
       return;
@@ -61,9 +63,13 @@ export const playCommand: Command = {
 
       // If nothing is playing, we might need to manually kickstart it if the dashboard wasn't what enqueued it, 
       // but playerService automatically calls startNextTrack() if !this.current inside enqueue!
-    } catch (error: any) {
-      console.error(error);
-      await interaction.editReply(`An error occurred: ${error.message || error}`);
+    } catch (error) {
+      log.warn("Slash command failed.", {
+        command: "play",
+        guildId: interaction.guildId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await interaction.editReply(userFacingMessage(error, "Couldn't play that right now. Try again."));
     }
   },
 };

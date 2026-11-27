@@ -1,5 +1,6 @@
 import { GuildMember, SlashCommandBuilder, type ChatInputCommandInteraction } from "discord.js";
 
+import { userFacingMessage } from "../../api/errors";
 import type { PlayerManager } from "../../player/playerManager";
 import type { Command } from "./Command";
 
@@ -14,7 +15,7 @@ function getConnectErrorMessage(error: unknown): string {
     return "I can't connect to that voice channel.";
   }
 
-  return `Failed to connect: ${message}`;
+  return userFacingMessage(error, "Couldn't join the voice channel right now. Try again.");
 }
 
 export const connectCommand: Command = {
