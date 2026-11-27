@@ -17,7 +17,7 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: #121526;
+  background: var(--field);
   border: 1px solid var(--line-strong);
   color: var(--text-main);
   border-radius: 50%;
@@ -176,6 +176,7 @@
     grid-template-areas:
       "np ctrl"
       "prog prog"
+      "voice voice"
       "tabs tabs";
     gap: 8px 12px;
     padding: 10px 12px 0;
@@ -193,8 +194,21 @@
   .ctrl-btn { width: 40px; height: 40px; }
   .play-btn { width: 44px; height: 44px; }
 
-  /* Voice channel controls stay hidden on phones, as in the earlier layout */
-  .player-voice-controls { display: none !important; }
+  /* Voice channel picker and Connect, in one compact row */
+  .player-voice-controls {
+    grid-area: voice;
+    justify-content: stretch;
+    gap: 8px;
+  }
+  .player-voice-controls .voice-picker-minimal {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+  .player-voice-controls .voice-picker-minimal select {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+  .player-voice-controls .action-btn { min-height: 40px; }
 
   .mobile-tabbar {
     grid-area: tabs;

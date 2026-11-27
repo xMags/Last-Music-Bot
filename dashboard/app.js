@@ -26,6 +26,9 @@ import {
 } from "./app/shared.js";
 import { createPlaylistsDomain } from "./app/playlists.js";
 import { createYouTubeImport } from "./app/youtubeImport.js";
+import { applyTheme, restoreCachedTheme } from "./app/theme.js";
+
+restoreCachedTheme();
 
 // ── Boot decision: show login or app ──────────────────────────────────
 function setLoginStatus(message = "", isError = false) {
@@ -1259,6 +1262,7 @@ async function loadSettingsView() {
 
     if (settings.defaultVolume) volumeEl.value = settings.defaultVolume;
     if (settings.theme) themeEl.value = settings.theme;
+    applyTheme(themeEl.value);
     if (settings.saveHistory !== undefined) saveHistoryEl.checked = settings.saveHistory !== "false";
     document.getElementById("settingVolumeValue").textContent = `${volumeEl.value}%`;
   } catch {
@@ -1399,7 +1403,13 @@ function switchView(viewName) {
 
   // Update sidebar active state
   document.querySelectorAll(".sidebar-nav li[data-view]").forEach((li) => {
-    li.classList.toggle("active", li.dataset.view === viewName);
+    const isActive = li.dataset.view === viewName;
+    li.classList.toggle("active", isActive);
+    if (isActive) {
+      li.setAttribute("aria-current", "page");
+    } else {
+      li.removeAttribute("aria-current");
+    }
   });
   document.querySelectorAll(".mobile-tab[data-tab-view]").forEach((tab) => {
     const isActive = tab.dataset.tabView === viewName;
@@ -1640,6 +1650,13 @@ document.querySelectorAll(".mobile-tab[data-tab-view]").forEach((tab) => {
 
 document.querySelectorAll(".sidebar-nav li[data-view]").forEach((li) => {
   li.addEventListener("click", () => switchView(li.dataset.view));
+  // The items are list entries, so Enter and Space are wired up by hand.
+  li.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      li.click();
+    }
+  });
 });
 
 // User profile dropdown
@@ -1819,6 +1836,7 @@ document.getElementById("saveUserSettingsBtn").addEventListener("click", async (
       theme: document.getElementById("settingTheme").value,
       saveHistory: document.getElementById("settingSaveHistory").checked ? "true" : "false",
     });
+    applyTheme(document.getElementById("settingTheme").value);
     showSettingsFeedback("userSettingsFeedback", "✓ Settings saved!");
   } catch (err) {
     showSettingsFeedback("userSettingsFeedback", "Failed to save settings.", true);
@@ -1865,6 +1883,10 @@ async function boot() {
   }
 
   initializeResponsiveLayoutShell();
+
+  fetchJson("/api/settings")
+    .then((data) => applyTheme(data?.settings?.theme))
+    .catch(() => {});
 
   // Set up polling early so UI stays alive even if initial loads fail
   setInterval(refreshState, POLL_INTERVAL_MS);

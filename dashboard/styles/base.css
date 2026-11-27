@@ -8,6 +8,7 @@
   --surface-3: #1D2236;
   --line: #1A1E30;
   --line-strong: #262B44;
+  --field: #121526;
 
   /* Text */
   --text-main: #F2F4FA;
@@ -49,6 +50,29 @@
 
   --player-bar-height: 90px;
   --safe-bottom: calc(var(--player-bar-height) + env(safe-area-inset-bottom, 0px));
+}
+
+/* Theme setting: "dark" is the default above. */
+:root[data-theme="midnight"] {
+  --bg-primary: #0A0B1E;
+  --bg-raised: #0E1028;
+  --surface: #141734;
+  --surface-2: #1B1F42;
+  --surface-3: #232852;
+  --line: #20244A;
+  --line-strong: #2D3260;
+  --field: #181B3C;
+}
+
+:root[data-theme="amoled"] {
+  --bg-primary: #000000;
+  --bg-raised: #000000;
+  --surface: #08080B;
+  --surface-2: #111116;
+  --surface-3: #18181F;
+  --line: #16161C;
+  --line-strong: #24242D;
+  --field: #0C0C10;
 }
 
 * {
