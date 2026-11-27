@@ -39,6 +39,7 @@ import { createSearchSuggest } from "./app/searchSuggest.js";
 import { installCarouselArrows } from "./app/carouselArrows.js";
 import { createSettingsChanges } from "./app/settingsChanges.js";
 import { createMixesView } from "./app/mixesView.js";
+import { createCollectionView } from "./app/collectionView.js";
 import { createLyricsPanel } from "./app/lyricsPanel.js";
 
 restoreCachedTheme();
@@ -628,10 +629,14 @@ function buildShelfCard(track, badge) {
   return card;
 }
 
+/** The songs behind each Home shelf, for its "See all" page. */
+const shelfTracks = new Map();
+
 function populateShelf(carouselId, shelfId, items, mapFn) {
   const carousel = document.getElementById(carouselId);
   const shelf = document.getElementById(shelfId);
   carousel.replaceChildren();
+  shelfTracks.set(shelf?.dataset.homeShelf, (items || []).map((item) => mapFn(item).track));
 
   if (!items || items.length === 0) {
     shelf.style.display = "none";
@@ -699,9 +704,9 @@ async function loadHomeView({ keepSearch = false } = {}) {
     const mixes = Array.isArray(data.mixes) ? data.mixes : [];
     homeExtras.renderMixes(mixes);
     renderGreeting(mixes);
-    homeExtras.renderRecentlyLiked(
-      Array.isArray(data.recentlyAdded) ? data.recentlyAdded : Array.isArray(data.recentlyLiked) ? data.recentlyLiked : [],
-    );
+    const recentlyAdded = Array.isArray(data.recentlyAdded) ? data.recentlyAdded : Array.isArray(data.recentlyLiked) ? data.recentlyLiked : [];
+    homeExtras.renderRecentlyLiked(recentlyAdded);
+    shelfTracks.set("recentlyAdded", recentlyAdded.map((item) => item.track));
 
     let playlists = [];
     try {
@@ -1708,6 +1713,7 @@ function switchView(viewName, { keepSearch = false } = {}) {
     playlists: "viewPlaylists",
     settings: "viewSettings",
     mixes: "viewMixes",
+    collection: "viewCollection",
   };
 
   const targetId = viewMap[viewName];
@@ -1721,14 +1727,36 @@ function switchView(viewName, { keepSearch = false } = {}) {
   if (viewName === "history") loadHistoryView();
   if (viewName === "playlists") loadPlaylistsView();
   if (viewName === "settings") loadSettingsView();
-  if (viewName === "mixes") {
-    void mixesView.open(pendingMixId);
-    pendingMixId = null;
+  if (viewName === "mixes") void mixesView.open();
+  if (viewName === "collection" && pendingCollection) {
+    void collectionView.open(pendingCollection);
+    pendingCollection = null;
   }
 }
 
-/** The mix the Mixes page opens next; null shows every mix. */
-let pendingMixId = null;
+// "See all" on a Home shelf opens its songs as a collection page.
+document.querySelectorAll(".shelf-see-all[data-see-shelf]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const shelf = button.closest(".home-shelf");
+    openCollection({
+      eyebrow: button.dataset.seeShelf === "trending" ? "From your server" : "From your library",
+      title: shelf?.querySelector(".shelf-title")?.textContent || "Songs",
+      description: shelf?.querySelector(".shelf-subtitle")?.textContent || "",
+      cover: "collage",
+      tracks: shelfTracks.get(button.dataset.seeShelf) ?? [],
+    });
+  });
+});
+
+/** What the collection page shows next, and the page Back returns to. */
+let pendingCollection = null;
+let collectionReturnView = "home";
+
+function openCollection(collection) {
+  if (state.currentView !== "collection") collectionReturnView = state.currentView || "home";
+  pendingCollection = collection;
+  switchView("collection");
+}
 
 // ── Refresh ────────────────────────────────────────────────────────────
 createQueueDrag({
@@ -1899,10 +1927,7 @@ const homeExtras = createHomeExtras({
     refreshState,
     showError: (message) => setErrorBanner(message),
     openView: (view) => switchView(view),
-    openMix: (mixId) => {
-      pendingMixId = mixId;
-      switchView("mixes");
-    },
+    openCollection: (collection) => openCollection(collection),
   },
 });
 
@@ -1919,6 +1944,22 @@ const mixesView = createMixesView({
     normalizeTrack,
   },
   callbacks: { showError: (message) => setErrorBanner(message) },
+});
+const collectionView = createCollectionView({
+  homeExtras,
+  helpers: {
+    createArtworkImage,
+    createEmptyState,
+    createTrackMoreButton: (track, host) => trackMenu.createMoreButton(track, host),
+    displayTrack,
+    formatDuration,
+    getArtworkUrl,
+    normalizeTrack,
+  },
+  callbacks: {
+    showError: (message) => setErrorBanner(message),
+    back: () => switchView(collectionReturnView),
+  },
 });
 homeExtras.bindEvents();
 

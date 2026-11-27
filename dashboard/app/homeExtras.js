@@ -8,7 +8,7 @@ const HEART_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="tr
 const BATCH_SIZE = 150;
 /** Each auto mix kind has a colour; Daily Mixes take turns through four. */
 const DAILY_MIX_COLORS = ["#3FE0F0", "#8B7BE8", "#FF4F9E", "#F5B971"];
-const MIX_KIND_COLORS = { loop: "#4ADE80", throwback: "#E3A15B", deepcuts: "#C084FC" };
+const MIX_KIND_COLORS = { loop: "#4ADE80", throwback: "#E3A15B", deepcuts: "#C084FC", justadded: "#38BDF8" };
 
 /** The accent colour of an auto mix. */
 export function mixColor(mix) {
@@ -185,12 +185,12 @@ export function createHomeExtras({ api, helpers, callbacks }) {
       event.stopPropagation();
       void playCollection(mix.tracks.map((track) => track.encodedTrack), mix.title);
     });
-    const open = () => callbacks.openMix?.(mix.id);
-    card.addEventListener("click", open);
+    const openMix = () => open(mixCollection(mix));
+    card.addEventListener("click", openMix);
     card.addEventListener("keydown", (event) => {
       if (event.target === card && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
-        open();
+        openMix();
       }
     });
     return card;
@@ -252,8 +252,8 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     const playAll = document.createElement("button");
     playAll.type = "button";
     playAll.className = "shelf-see-all";
-    playAll.textContent = "Play all";
-    playAll.addEventListener("click", () => playChart(chart.id, chart.title));
+    playAll.textContent = "See all";
+    playAll.addEventListener("click", () => open(chartCollection(chart.id, chart.title)));
     const carousel = document.createElement("div");
     carousel.className = "shelf-carousel";
     chart.tracks.forEach((track, index) => {
@@ -263,25 +263,45 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     return shelf;
   }
 
-  async function playFetched(path, label) {
-    try {
-      const data = await api.fetchJson(path);
-      await playCollection((data?.tracks ?? []).map((track) => track.encodedTrack), label);
-    } catch (error) {
-      callbacks.showError(error?.message || `Couldn't load ${label}.`);
-    }
+  /** The songs behind a Home endpoint, for a collection page. */
+  async function fetchTracks(path) {
+    const data = await api.fetchJson(path);
+    return Array.isArray(data?.tracks) ? data.tracks : [];
   }
 
-  function playChart(id, title) {
-    return playFetched(`/api/home/charts/${encodeURIComponent(id)}/tracks`, title);
+  const open = (collection) => callbacks.openCollection?.(collection);
+
+  /** A mix as a collection page. */
+  function mixCollection(mix) {
+    return {
+      eyebrow: "Auto mix · updated daily",
+      title: mix.title,
+      description: mix.description || "",
+      color: mixColor(mix),
+      cover: "mix",
+      mix,
+      tracks: mix.tracks,
+    };
   }
+
+  function chartCollection(id, title, color) {
+    return {
+      eyebrow: "YouTube Music chart",
+      title,
+      color,
+      cover: color ? "tile" : "collage",
+      load: () => fetchTracks(`/api/home/charts/${encodeURIComponent(id)}/tracks`),
+    };
+  }
+
+
 
   /** A round artist card that plays that artist's top songs. */
   function createArtistCard(artist) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "artist-card";
-    card.setAttribute("aria-label", `Play top songs by ${artist.name}`);
+    card.setAttribute("aria-label", `Open ${artist.name}`);
     const art = document.createElement("span");
     art.className = "artist-card-art";
     const artworkUrl = helpers.getArtworkUrl({ artworkUrl: artist.artworkUrl });
@@ -294,7 +314,14 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     name.className = "artist-card-name";
     name.textContent = artist.name;
     card.append(art, name);
-    card.addEventListener("click", () => playFetched(`/api/home/artist-mix?name=${encodeURIComponent(artist.name)}`, artist.name));
+    card.addEventListener("click", () => open({
+      eyebrow: "Artist",
+      title: artist.name,
+      description: "Top songs on YouTube Music",
+      cover: "round",
+      artworkUrl: artist.artworkUrl,
+      load: () => fetchTracks(`/api/home/artist-mix?name=${encodeURIComponent(artist.name)}`),
+    }));
     return card;
   }
 
@@ -334,8 +361,15 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     el("moodGrid").replaceChildren(...moods.map((mood) => createTile({
       title: mood.title,
       color: mood.color,
-      ariaLabel: `Play a ${mood.title} mix`,
-      onPlay: () => playFetched(`/api/home/moods/${encodeURIComponent(mood.id)}/tracks`, `${mood.title} mix`),
+      ariaLabel: `Open the ${mood.title} mix`,
+      onPlay: () => open({
+        eyebrow: "Mood",
+        title: mood.title,
+        description: "A fresh mix from YouTube Music",
+        color: mood.color,
+        cover: "tile",
+        load: () => fetchTracks(`/api/home/moods/${encodeURIComponent(mood.id)}/tracks`),
+      }),
     })));
     el("shelfMoods").style.display = moods.length ? "flex" : "none";
     updateTiers();
@@ -347,8 +381,8 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     el("genreChartGrid").replaceChildren(...tiles.map((tile, index) => createTile({
       title: tile.title.replace(/^Top Weekly (Videos|Songs)\s*/i, "") || tile.title,
       color: GENRE_COLORS[index % GENRE_COLORS.length],
-      ariaLabel: `Play the ${tile.title} chart`,
-      onPlay: () => playChart(tile.id, tile.title),
+      ariaLabel: `Open the ${tile.title} chart`,
+      onPlay: () => open(chartCollection(tile.id, tile.title.replace(/^Top Weekly (Videos|Songs)\s*/i, "") || tile.title, GENRE_COLORS[index % GENRE_COLORS.length])),
     })));
     el("shelfGenreCharts").style.display = tiles.length ? "flex" : "none";
   }
@@ -401,6 +435,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     createArtistCard,
     createMixCard,
     createMixCover,
+    mixCollection,
     mixColor,
     getMixes: () => currentMixes,
     playCollection,
