@@ -24,6 +24,7 @@ import { connectCommand } from "./commands/connect";
 import { disconnectCommand } from "./commands/disconnect";
 import { skipCommand } from "./commands/skip";
 import { pauseCommand } from "./commands/pause";
+import { resumeCommand } from "./commands/resume";
 import { createAdminCommand } from "./commands/admin";
 import { createControlCommand } from "./commands/control";
 import { DiscordAdminPanelController } from "./adminPanel";
@@ -42,6 +43,7 @@ export async function registerCommands(client: Client, manager: PlayerManager, l
     disconnectCommand,
     skipCommand,
     pauseCommand,
+    resumeCommand,
     createAdminCommand(adminPanel),
     createControlCommand(controlPanel),
   ];
@@ -114,7 +116,7 @@ export async function registerCommands(client: Client, manager: PlayerManager, l
     }
 
     try {
-      await cmd.execute(interaction, manager);
+      await cmd.execute(interaction, manager, log);
     } catch (error) {
       log.error(`Error executing command ${interaction.commandName}`, { error });
       if (!interaction.replied && !interaction.deferred) {
