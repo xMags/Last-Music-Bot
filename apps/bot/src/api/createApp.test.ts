@@ -385,6 +385,14 @@ function createController(
       calls.push({ method: "enqueue", guildId, encodedTrack, actor });
       return makeState();
     },
+    async enqueueNext(encodedTrack, guildId, actor) {
+      calls.push({ method: "enqueueNext", guildId, encodedTrack, actor });
+      return makeState();
+    },
+    async playNow(encodedTrack, guildId, actor) {
+      calls.push({ method: "playNow", guildId, encodedTrack, actor });
+      return makeState();
+    },
     async enqueueMany(encodedTracks, guildId, actor): Promise<BatchEnqueueResult> {
       calls.push({ method: "enqueueMany", guildId, encodedTracks, actor });
       return {
@@ -1763,6 +1771,78 @@ describe("createApp", () => {
       .get("/api/history?limit=not-a-number")
       .set("Cookie", sessionCookie("user-a", "Alice"));
     expect(history.status).toBe(200);
+  });
+
+  it("queues a song next or plays it now for guild controllers", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+    const calls: ControllerCall[] = [];
+    const app = createApp({
+      controller: createController(calls),
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      logger: createLogger(),
+    });
+
+    for (const route of ["/api/queue/next", "/api/queue/now"]) {
+      const response = await request(app)
+        .post(`${route}?guildId=guild`)
+        .set("Origin", TEST_WEB_URL)
+        .set("Cookie", sessionCookie("user-a", "Alice"))
+        .send({ encodedTrack: "encoded-track" });
+      expect(response.status).toBe(200);
+    }
+
+    const queueCalls = calls.filter((call) => call.method === "enqueueNext" || call.method === "playNow");
+    expect(queueCalls.map((call) => [call.method, call.encodedTrack, call.guildId])).toEqual([
+      ["enqueueNext", "encoded-track", "guild"],
+      ["playNow", "encoded-track", "guild"],
+    ]);
+  });
+
+  it("returns mixes, stats and recently liked songs on Home, and charts when configured", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+    const makeTrack = (id: string) => ({
+      encodedTrack: `encoded-${id}`, identifier: id, title: `Song ${id}`, author: "Neon Harbor",
+      durationMs: 200_000, uri: null, artworkUrl: null, sourceName: "youtube", isStream: false,
+    });
+    for (const id of ["a", "b", "c", "a"]) {
+      libraryStore.addHistoryTrack("user-a", "guild", makeTrack(id));
+    }
+    const charts = [{ id: "global", title: "Top songs worldwide", tracks: [makeTrack("chart-1")] }];
+    const app = createApp({
+      controller: createController([]),
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      youtubeCharts: { getCharts: async () => charts as any },
+      logger: createLogger(),
+    });
+
+    const home = await request(app)
+      .get("/api/home/suggestions?guildId=guild")
+      .set("Cookie", sessionCookie("user-a", "Alice"));
+    expect(home.status).toBe(200);
+    expect(home.body.mixes).toEqual([
+      expect.objectContaining({ artist: "Neon Harbor", tracks: expect.any(Array) }),
+    ]);
+    expect(home.body.mixes[0].tracks[0].identifier).toBe("a");
+    expect(home.body.stats).toEqual({ plays: 4, distinctTracks: 3, listenedMs: 800_000, topArtist: { name: "Neon Harbor", plays: 4 } });
+    expect(home.body.recentlyLiked).toEqual([]);
+    expect(home.body.likedCount).toBe(0);
+
+    const chartResponse = await request(app)
+      .get("/api/home/charts")
+      .set("Cookie", sessionCookie("user-a", "Alice"));
+    expect(chartResponse.body.charts).toEqual(charts);
   });
 
   it("imports YouTube playlists for the signed-in user", async () => {

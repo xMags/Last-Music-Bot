@@ -42,6 +42,20 @@ export class LibraryHistoryRepository {
       );
   }
 
+  /** Every play since `sinceIso`, newest first, capped at `limit` rows. */
+  getHistorySince(userId: string, sinceIso: string, limit = 5_000): { track: TrackSummary; playedAt: string }[] {
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM history_tracks
+        WHERE user_id = ? AND played_at >= ?
+        ORDER BY played_at DESC, id DESC
+        LIMIT ?
+      `)
+      .all(userId, sinceIso, limit) as HistoryTrackRow[];
+
+    return rows.map((row) => ({ track: rowToTrack(row), playedAt: row.played_at }));
+  }
+
   getRecentUniqueHistory(userId: string, limit = 12): { track: TrackSummary; playedAt: string }[] {
     const rows = this.db
       .prepare(`

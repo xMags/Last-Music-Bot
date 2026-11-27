@@ -10,10 +10,16 @@ import {
   queueSchema,
   type AppRouteContext,
 } from "../createAppContext";
+import { buildArtistMixes, buildListeningStats } from "../../library/homeInsights";
+
+// Mixes come from the last 90 days of plays; stats cover the last 7.
+const MIX_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+const STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function registerPlaybackRoutes(context: AppRouteContext): void {
   const {
     app,
+    options,
     controller,
     libraryStore,
     requireAuth,
@@ -109,34 +115,52 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     }),
   );
 
-  const handleQueue = asyncHandler(async (request, response) => {
+  /** Adds one song: at the end of the queue, next in line, or playing right away. */
+  const createQueueHandler = (placement: "end" | "next" | "now") => asyncHandler(async (request, response) => {
     const payload = queueSchema.parse(request.body);
+    const guildId = getEffectiveGuildId(request);
     updateAuditEvent(request, {
       actor: {
         userId: request.user!.userId,
         username: request.user!.username,
       },
-      guildId: getEffectiveGuildId(request),
+      guildId,
       counts: {
         requestedTracks: 1,
       },
       target: {
         queueInput: payload.encodedTrack ? "encodedTrack" : "track",
+        placement,
       },
     });
-    response.json(
-      await controller.enqueue(payload.encodedTrack ?? payload.track ?? "", getEffectiveGuildId(request), {
-        userId: request.user!.userId,
-        username: request.user!.username,
-        avatar: request.user!.avatar,
-      }),
-    );
+    const encodedTrack = payload.encodedTrack ?? payload.track ?? "";
+    const actor = {
+      userId: request.user!.userId,
+      username: request.user!.username,
+      avatar: request.user!.avatar,
+    };
+    if (placement === "next") {
+      response.json(await controller.enqueueNext(encodedTrack, guildId, actor));
+    } else if (placement === "now") {
+      response.json(await controller.playNow(encodedTrack, guildId, actor));
+    } else {
+      response.json(await controller.enqueue(encodedTrack, guildId, actor));
+    }
   });
+  const handleQueue = createQueueHandler("end");
 
   app.post("/api/queue", beginAudit("playback.queue.add", {
     route: "/api/queue",
     action: "playback_queue_add",
   }), requireAuth, requireGuildControlAccess, handleQueue);
+  app.post("/api/queue/next", beginAudit("playback.queue.add_next", {
+    route: "/api/queue/next",
+    action: "playback_queue_add_next",
+  }), requireAuth, requireGuildControlAccess, createQueueHandler("next"));
+  app.post("/api/queue/now", beginAudit("playback.queue.play_now", {
+    route: "/api/queue/now",
+    action: "playback_queue_play_now",
+  }), requireAuth, requireGuildControlAccess, createQueueHandler("now"));
   app.post("/api/play", beginAudit("playback.queue.add", {
     route: "/api/play",
     action: "playback_play",
@@ -377,12 +401,29 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
       const userId = request.user!.userId;
       const guildId = getOptionalGuildId(request) ?? "";
 
+      const now = Date.now();
+      const liked = libraryStore.getLikedTracks(userId);
+      const recentPlays = libraryStore.getHistorySince(userId, new Date(now - MIX_WINDOW_MS).toISOString());
+      const weekStart = new Date(now - STATS_WINDOW_MS).toISOString();
+
       response.json({
         jumpBackIn: libraryStore.getRecentUniqueHistory(userId, 12),
         onRotation: libraryStore.getTopTracks(userId, 12),
         rediscover: libraryStore.getRediscoverTracks(userId, 12),
         trending: guildId ? libraryStore.getServerTrending(userId, guildId, 12) : [],
+        recentlyLiked: liked.slice(0, 12).map((item) => ({ track: item.track, addedAt: item.addedAt })),
+        likedCount: liked.length,
+        mixes: buildArtistMixes(recentPlays, liked.map((item) => item.track)),
+        stats: buildListeningStats(recentPlays.filter((play) => play.playedAt >= weekStart)),
       });
+    }),
+  );
+
+  app.get(
+    "/api/home/charts",
+    requireAuth,
+    asyncHandler(async (_request, response) => {
+      response.json({ charts: options.youtubeCharts ? await options.youtubeCharts.getCharts() : [] });
     }),
   );
 }
