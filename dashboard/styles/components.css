@@ -3040,3 +3040,98 @@ label.settings-row-title { cursor: pointer; }
 
 .settings-row-text > span:not(.settings-row-icon) { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .library-link .settings-row-text { flex: 1 1 auto; }
+
+/* ── Dropdowns (selectMenu.js) ─────────────────────────────────────── */
+/* The real <select> stays in the page as the source of truth, hidden; a
+   button shows its value and opens the menu below. */
+.select-native { display: none !important; }
+.select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.select-trigger-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select-trigger:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Settings dropdowns already draw a chevron as a background image; the
+   compact pickers get one here. */
+.select-trigger:not(.settings-select)::after {
+  content: "";
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  opacity: 0.7;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 0.2s ease;
+}
+.select-trigger[aria-expanded="true"]::after { transform: rotate(180deg); }
+/* Top bar server picker and player bar voice picker: plain text in the pill. */
+.server-picker-minimal .select-trigger,
+.voice-picker-minimal .select-trigger {
+  min-height: 40px;
+  max-width: 220px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.server-picker-minimal .select-trigger:focus-visible,
+.voice-picker-minimal .select-trigger:focus-visible { box-shadow: none; }
+.player-voice-controls .voice-picker-minimal .select-trigger { min-width: 110px; }
+.settings-select.select-trigger { justify-content: space-between; }
+
+/* The menu: one shared glass popover, positioned under (or over) its button. */
+.select-menu {
+  position: fixed;
+  z-index: 1300;
+  min-width: 180px;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(16, 18, 30, 0.86);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+  backdrop-filter: blur(28px) saturate(1.5);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  outline: none;
+  animation: select-menu-in 0.14s ease-out;
+}
+.select-menu.opens-up { animation-name: select-menu-in-up; }
+@keyframes select-menu-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes select-menu-in-up { from { opacity: 0; transform: translateY(4px); } }
+.select-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 9px;
+  color: var(--text-main);
+  font-size: 14px;
+  cursor: pointer;
+  user-select: none;
+}
+.select-menu-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-menu-check { width: 16px; height: 16px; flex-shrink: 0; color: var(--accent); }
+.select-menu-check svg { width: 16px; height: 16px; display: block; }
+.select-menu-item[aria-selected="true"] { font-weight: 600; }
+.select-menu-item.is-active { background: rgba(255, 255, 255, 0.08); }
+.select-menu-item[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+:root[data-theme="amoled"] .select-menu { background: #0C0C10; -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (prefers-reduced-motion: reduce) {
+  .select-menu { animation: none; }
+  .select-trigger::after { transition: none; }
+}

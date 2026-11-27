@@ -46,9 +46,12 @@ import { createLyricsPanel } from "./app/lyricsPanel.js";
 import { createAmbientBackdrop } from "./app/ambientBackdrop.js";
 import { createFullPlayer } from "./app/fullPlayer.js";
 import { createPlayerSheets } from "./app/playerSheets.js";
+import { enhanceSelects } from "./app/selectMenu.js";
 import { makeActivatable } from "./app/activatable.js";
 
 restoreCachedTheme();
+// Every dropdown opens the app's own menu instead of the browser's list.
+enhanceSelects();
 
 // ── Boot decision: show login or app ──────────────────────────────────
 function setLoginStatus(message = "", isError = false) {
