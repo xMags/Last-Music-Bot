@@ -8,10 +8,14 @@
 
    The AMOLED theme keeps its pure black: no layer and opaque surfaces. */
 
+/* z-index -1 paints it above the page background but under all content,
+   without giving the app layout its own stacking context: such a context
+   would trap the queue drawer (and anything else inside the layout) under
+   overlays outside it, like the phone's full player. */
 .app-ambient {
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: -1;
   overflow: hidden;
   pointer-events: none;
   opacity: 0;
@@ -33,7 +37,6 @@
   background: linear-gradient(180deg, rgba(7, 8, 15, 0.38) 0%, rgba(7, 8, 15, 0.62) 70%, rgba(7, 8, 15, 0.72) 100%);
 }
 .app-ambient.is-ready .ambient-backdrop-image.is-current { opacity: 0.75; }
-.app-layout { position: relative; z-index: 1; }
 
 :root:not([data-theme="amoled"]) {
   --surface: rgba(255, 255, 255, 0.05);
