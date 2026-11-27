@@ -2684,13 +2684,22 @@ label.settings-row-title { cursor: pointer; }
   transition: opacity 0.7s ease;
 }
 .home-hero-backdrop.is-ready { opacity: 0.85; }
-/* The blurred artwork itself, shared by the hero and the right panel. */
+/* The blurred artwork itself, shared by every backdrop (ambientBackdrop.js).
+   Covers are stacked; the current one fades in over the previous one. */
 .ambient-backdrop-image {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   filter: blur(56px) saturate(1.8);
   transform: scale(1.1);
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+.ambient-backdrop-image.is-current { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .ambient-backdrop-image { transition: none; }
 }
 .home-hero-content,
 .home-quick-play-btn { position: relative; z-index: 1; }
@@ -2898,26 +2907,9 @@ label.settings-row-title { cursor: pointer; }
 .panel-pane.hidden { display: none; }
 .panel-pane .sidebar-header { padding-top: 12px; }
 
-/* The panel takes on the current cover's colours at the top and fades back
-   to the plain surface by the middle, so the queue stays calm to read. */
-.right-sidebar { position: relative; isolation: isolate; }
-.panel-backdrop {
-  position: absolute;
-  top: -80px;
-  left: -60px;
-  right: -60px;
-  height: 640px;
-  z-index: -1;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.7s ease;
-  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.6) 45%, transparent 85%);
-}
-.panel-backdrop.is-ready { opacity: 0.42; }
 .panel-tabs {
-  background: rgba(10, 12, 22, 0.55);
+  background: rgba(10, 12, 22, 0.4);
   border-color: rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(12px);
 }
 
 /* Now playing: a lit edge on the cover and the full title over two lines. */
@@ -2998,7 +2990,6 @@ label.settings-row-title { cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   .queue-now.is-playing .queue-now-bars span { animation: none; height: 8px; }
-  .panel-backdrop { transition: none; }
 }
 
 .lyrics-body {

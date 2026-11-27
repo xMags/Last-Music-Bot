@@ -175,34 +175,62 @@
   .home-welcome h2 { font-size: 1.3rem; }
   .home-quick-play-btn { width: 100%; }
 
-  /* Player bar: track and controls on one row, progress below, tabs last */
+  /* Mini player: a card with the cover, the song and one play/pause button.
+     Tapping the card opens the full player (fullPlayer.js); everything else
+     (seeking, previous, next, like, shuffle, repeat) lives there. */
   .player-bar {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "np ctrl"
-      "prog prog"
       "tabs tabs";
-    gap: 8px 12px;
+    gap: 10px 8px;
     padding: 10px 12px 0;
     border-radius: 18px 18px 0 0;
   }
-  .player-now-playing { grid-area: np; }
-  .player-controls { display: contents; }
-  .controls-main { grid-area: ctrl; gap: 2px; }
-  .progress-bar-wrapper {
-    grid-area: prog;
-    max-width: none;
+  /* The card behind the first row (a pseudo-element can be a grid item). */
+  .player-bar::before {
+    content: "";
+    grid-area: 1 / 1 / 2 / -1;
+    margin: -6px -4px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03));
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
   }
-  .album-art { width: 44px; height: 44px; }
+  .player-now-playing {
+    grid-area: np;
+    position: relative;
+    z-index: 1;
+    gap: 12px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .player-now-playing:focus-visible { border-radius: 12px; }
+  .player-controls { display: contents; }
+  .controls-main { grid-area: ctrl; position: relative; z-index: 1; gap: 0; padding-right: 2px; }
+  .progress-bar-wrapper,
+  .player-like-btn,
+  #previousButton,
+  #skipButton,
+  #shuffleButton,
+  #repeatButton { display: none; }
+  .album-art { width: 46px; height: 46px; border-radius: 10px; }
   .track-mode { display: none; }
-  .ctrl-btn { width: 40px; height: 40px; }
-  .play-btn { width: 44px; height: 44px; }
+  .track-info h3 { font-size: 15px; }
+  /* The play button is a plain icon here, not the accent circle. */
+  .controls-main .play-btn {
+    width: 44px;
+    height: 44px;
+    background: transparent;
+    color: var(--text-main);
+    box-shadow: none;
+  }
+  .controls-main .play-btn svg { width: 24px; height: 24px; }
 
   /* Volume, voice channel and Connect live on the Server tab on phones (the
      Server page mirrors them), so the player bar keeps only playback. */
   .player-voice-controls { display: none; }
-  #shuffleButton,
-  #repeatButton { display: none; }
 
   .mobile-tabbar {
     grid-area: tabs;
@@ -317,4 +345,283 @@
   .server-picker-minimal { padding: 0 10px; }
   .server-picker-minimal .server-icon { display: none; }
   .time-current, .time-total { min-width: 30px; font-size: 0.7rem; }
+}
+
+/* ── Phone full-screen player (fullPlayer.js) ──────────────────────── */
+.full-player {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  pointer-events: none;
+}
+.full-player.hidden { display: none; }
+.full-player.is-open { pointer-events: auto; }
+.full-player-sheet {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 24px calc(12px + env(safe-area-inset-bottom, 0px));
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--bg-primary);
+  transform: translateY(100%);
+  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.full-player.is-open .full-player-sheet { transform: translateY(0); }
+.full-player-sheet.is-dragging { transition: none; }
+/* The cover's colours, strongest at the top and fading to near-black. */
+.full-player-backdrop {
+  position: absolute;
+  inset: -80px;
+  z-index: -2;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+.full-player-backdrop.is-ready { opacity: 1; }
+.full-player-sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, rgba(7, 8, 15, 0.25) 0%, rgba(7, 8, 15, 0.55) 45%, rgba(7, 8, 15, 0.92) 78%, var(--bg-primary) 100%);
+}
+
+.full-player-head {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  min-height: 56px;
+}
+.full-player-icon-btn {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.full-player-icon-btn svg { width: 24px; height: 24px; }
+.full-player-icon-btn:active { background: rgba(255, 255, 255, 0.08); }
+.full-player-context {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  text-align: center;
+}
+.full-player-context-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(242, 244, 250, 0.7);
+}
+.full-player-context-value {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The cover takes the free space between the header and the song info. */
+.full-player-art {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px 0 24px;
+}
+.full-player-art-image,
+.full-player-art-placeholder {
+  width: min(100%, 52vh);
+  max-height: 100%;
+  aspect-ratio: 1;
+  border-radius: 20px;
+  object-fit: cover;
+  box-shadow: 0 28px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.full-player-art-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  font-size: 64px;
+  color: var(--text-faint);
+}
+
+.full-player-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.full-player-text { flex: 1; min-width: 0; }
+.full-player-title {
+  font-size: 26px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.full-player-artist {
+  margin-top: 4px;
+  font-size: 16px;
+  color: rgba(242, 244, 250, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.full-player-like {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.full-player-like svg { width: 28px; height: 28px; fill: none; }
+.full-player-like.liked { color: var(--accent); }
+.full-player-like.liked svg { fill: currentColor; }
+.full-player-like:disabled { opacity: 0.4; }
+
+/* Seek bar: a range input with the played part filled via --fill. */
+.full-player-progress { margin-top: 20px; }
+.full-player-seek {
+  --fill: 0%;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.full-player-seek::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent) var(--fill), rgba(255, 255, 255, 0.22) var(--fill));
+}
+.full-player-seek::-moz-range-track {
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent) var(--fill), rgba(255, 255, 255, 0.22) var(--fill));
+}
+.full-player-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5.5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px rgba(63, 224, 240, 0.2);
+}
+.full-player-seek::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.full-player-seek:disabled { cursor: default; opacity: 0.5; }
+.full-player.is-live .full-player-seek { visibility: hidden; }
+.full-player-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(242, 244, 250, 0.7);
+  font-variant-numeric: tabular-nums;
+}
+
+.full-player-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px -6px 0;
+}
+.full-player-ctrl {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.full-player-ctrl svg { width: 34px; height: 34px; }
+.full-player-ctrl.is-small { width: 48px; height: 48px; color: rgba(242, 244, 250, 0.75); }
+.full-player-ctrl.is-small svg { width: 24px; height: 24px; }
+.full-player-ctrl:disabled { opacity: 0.35; cursor: default; }
+.full-player-ctrl:active:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+.full-player-ctrl.repeat-btn[data-mode="all"],
+.full-player-ctrl.repeat-btn[data-mode="one"] { color: var(--accent); }
+.full-player-ctrl .repeat-one-badge { top: 8px; right: 8px; }
+.full-player-play {
+  width: 84px;
+  height: 84px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 14px 34px rgba(63, 224, 240, 0.3);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.full-player-play svg { width: 36px; height: 36px; }
+.full-player-play:active:not(:disabled) { transform: scale(0.95); }
+.full-player-play:disabled { opacity: 0.5; cursor: default; }
+
+.full-player-foot {
+  display: flex;
+  justify-content: space-around;
+  margin-top: auto;
+  padding-top: 20px;
+}
+.full-player-foot-btn {
+  min-width: 88px;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: rgba(242, 244, 250, 0.75);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.full-player-foot-btn svg { width: 24px; height: 24px; }
+.full-player-foot-btn:active { background: rgba(255, 255, 255, 0.08); }
+
+/* Lyrics and Queue slide up over the full player, full height. */
+body.full-player-open .right-sidebar { z-index: 1150; bottom: 0; }
+body.full-player-open .queue-overlay { z-index: 1140; bottom: 0; }
+
+@media (min-width: 769px) {
+  .full-player { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .full-player-sheet, .full-player-backdrop, .full-player-play { transition: none; }
 }

@@ -1,0 +1,78 @@
+/* ── Song-coloured background and glass surfaces ───────────────────────
+   One fixed layer behind the app shows the current song's cover, heavily
+   blurred, under a dark scrim (app.js fills #appAmbient). On top of it the
+   surface tokens are translucent tints, so every panel and card reads as glass
+   in the song's colours. Real blur (backdrop-filter) is kept to the large
+   panels and to things that float over content, where it is needed for
+   legibility; the layer itself is already blurred, so cards need none.
+
+   The AMOLED theme keeps its pure black: no layer and opaque surfaces. */
+
+.app-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+.app-ambient.is-ready { opacity: 1; }
+.app-ambient .ambient-backdrop-image {
+  inset: -140px;
+  width: calc(100% + 280px);
+  height: calc(100% + 280px);
+  filter: blur(90px) saturate(1.6);
+  transform: none;
+}
+/* Readability scrim: lighter at the top, darker towards the player. */
+.app-ambient::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(7, 8, 15, 0.38) 0%, rgba(7, 8, 15, 0.62) 70%, rgba(7, 8, 15, 0.72) 100%);
+}
+.app-ambient.is-ready .ambient-backdrop-image.is-current { opacity: 0.75; }
+.app-layout { position: relative; z-index: 1; }
+
+:root:not([data-theme="amoled"]) {
+  --surface: rgba(255, 255, 255, 0.05);
+  --surface-2: rgba(255, 255, 255, 0.08);
+  --surface-3: rgba(255, 255, 255, 0.11);
+  --bg-raised: rgba(8, 9, 16, 0.38);
+  --field: rgba(255, 255, 255, 0.06);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+}
+:root[data-theme="amoled"] .app-ambient { display: none; }
+
+/* Large panels: frosted over the background. */
+:root:not([data-theme="amoled"]) .sidebar,
+:root:not([data-theme="amoled"]) .right-sidebar,
+:root:not([data-theme="amoled"]) .player-bar {
+  background: rgba(8, 9, 16, 0.32);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+}
+
+/* Floating surfaces sit over moving content, so they get a denser glass. */
+:root:not([data-theme="amoled"]) .track-menu,
+:root:not([data-theme="amoled"]) .search-suggest,
+:root:not([data-theme="amoled"]) .user-dropdown,
+:root:not([data-theme="amoled"]) .modal-card {
+  background: rgba(16, 18, 30, 0.78);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+  backdrop-filter: blur(28px) saturate(1.5);
+}
+
+/* On phones the side panels are drawers over the page: denser too. */
+@media (max-width: 1100px) {
+  :root:not([data-theme="amoled"]) .right-sidebar { background: rgba(12, 14, 24, 0.82); }
+}
+@media (max-width: 768px) {
+  :root:not([data-theme="amoled"]) .sidebar { background: rgba(12, 14, 24, 0.82); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-ambient { transition: none; }
+}
