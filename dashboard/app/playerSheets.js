@@ -65,12 +65,6 @@ export function createPlayerSheets({ controls, helpers, callbacks }) {
     meta.className = "sheet-queue-meta";
     meta.textContent = helpers.displayTrack(track).artist;
     info.append(title, meta);
-    if (track.queueSource === "autoplay") {
-      const pill = document.createElement("span");
-      pill.className = "queue-source-pill";
-      pill.textContent = "Autoplay";
-      title.after(pill);
-    }
     const duration = document.createElement("span");
     duration.className = "sheet-queue-duration";
     duration.textContent = track.isStream ? "Live" : helpers.formatDuration(track.durationMs);
