@@ -133,6 +133,8 @@ export class PlayerService implements MusicController {
   private currentPositionMs = 0;
   private queue: TrackSummary[] = [];
   private lastError: string | null = null;
+  /** The song that replaced a failed one; its start keeps the "skipped" notice. */
+  private skipNoticeTrackEncoded: string | null = null;
   private updatedAt = new Date().toISOString();
   private boundTextChannelId: string | null = null;
 
@@ -946,10 +948,15 @@ export class PlayerService implements MusicController {
         this.paused = false;
         this.currentPositionMs = 0;
         this.currentTrackStartedAt = Date.now();
-        // Keep the "skipped" notice while the replacement for a failed song plays.
-        if (this.lastError !== TRACK_SKIPPED_TEXT) {
+        // The "skipped" notice survives only the start of the song that replaced
+        // the failed one; any later start (even the same song on repeat) clears it.
+        const startsSkipReplacement = this.lastError === TRACK_SKIPPED_TEXT
+          && this.skipNoticeTrackEncoded !== null
+          && this.current?.encodedTrack === this.skipNoticeTrackEncoded;
+        if (!startsSkipReplacement) {
           this.lastError = null;
         }
+        this.skipNoticeTrackEncoded = null;
         await this.persistSnapshot();
         this.scheduleAutoplayTailRefresh();
         this.scheduleNowPlayingAnnouncement(this.current, 0);
@@ -1035,8 +1042,10 @@ export class PlayerService implements MusicController {
         }
 
         await this.advancePlayback(player, failedTrack);
-        // Set after advancing, because starting the next song clears lastError.
+        // Set after advancing, because starting the next song clears lastError;
+        // trackStart keeps it for this replacement song only.
         this.lastError = TRACK_SKIPPED_TEXT;
+        this.skipNoticeTrackEncoded = this.current?.encodedTrack ?? null;
         await this.persistSnapshot();
       });
     });
