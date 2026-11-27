@@ -32,6 +32,16 @@ export class PlayerManager {
 
   async initialize(): Promise<void> {
     this.store.initialize();
+    this.lavalink.onFreshSessionAfterReconnect(() => {
+      for (const [guildId, service] of this.services) {
+        service.recoverAfterSessionLoss().catch((error: unknown) => {
+          this.log.error("Failed to reconnect a player after Lavalink restarted.", {
+            guildId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
+    });
   }
 
   getService(guildId: string): PlayerService {

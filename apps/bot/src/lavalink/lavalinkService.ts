@@ -22,6 +22,9 @@ export class LavalinkService {
   };
 
   private resolveNodeReady: (() => void) | null = null;
+  /** Whether any Lavalink session has been established yet in this process. */
+  private hadSession = false;
+  private readonly freshSessionListeners: Array<() => void> = [];
   private nodeReadyPromise = new Promise<void>((resolve) => {
     this.resolveNodeReady = resolve;
   });
@@ -61,6 +64,11 @@ export class LavalinkService {
     });
 
     this.bindNodeEvents();
+  }
+
+  /** Runs `listener` whenever Lavalink replaces an earlier session with a fresh one. */
+  onFreshSessionAfterReconnect(listener: () => void): void {
+    this.freshSessionListeners.push(listener);
   }
 
   init(clientUser: { id: string; username: string }): void {
@@ -173,6 +181,32 @@ export class LavalinkService {
         this.status.lastError = `Failed to enable session resuming: ${String(error)}`;
         this.log.warn(this.status.lastError);
       }
+    });
+
+    // Lavalink's "ready" message says whether the session was resumed. A fresh
+    // session after an earlier one (Lavalink restarted, or the resume window
+    // passed) has no players at all, so every server still in voice must hand
+    // its voice details over again or it stays silent until Discord happens to
+    // send new ones.
+    this.manager.nodeManager.on("raw", (_node: any, payload: unknown) => {
+      const message = payload as { op?: unknown; resumed?: unknown } | null;
+      if (message?.op !== "ready") {
+        return;
+      }
+
+      const replacedEarlierSession = this.hadSession && message.resumed !== true;
+      this.hadSession = true;
+      if (!replacedEarlierSession) {
+        return;
+      }
+
+      this.log.warn("Lavalink started a fresh session; reconnecting players.");
+      // Deferred so the library has stored the new session id first.
+      setImmediate(() => {
+        for (const listener of this.freshSessionListeners) {
+          listener();
+        }
+      });
     });
 
     this.manager.nodeManager.on("disconnect", (_node: any, reason: unknown) => {
