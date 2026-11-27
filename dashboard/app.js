@@ -44,6 +44,7 @@ import { createBrowseView } from "./app/browseView.js";
 import { createServerView } from "./app/serverView.js";
 import { createLyricsPanel } from "./app/lyricsPanel.js";
 import { createAmbientBackdrop } from "./app/ambientBackdrop.js";
+import { createFullPlayer } from "./app/fullPlayer.js";
 
 restoreCachedTheme();
 
@@ -334,7 +335,7 @@ function updateLikedCount() {
 }
 
 function syncLikeButtons() {
-  document.querySelectorAll(".like-action-btn[data-track-key], .player-like-btn[data-track-key]").forEach((button) => {
+  document.querySelectorAll(".like-action-btn[data-track-key], .player-like-btn[data-track-key], .full-player-like[data-track-key]").forEach((button) => {
     const isLiked = state.likedTrackIds.has(button.dataset.trackKey || "");
     button.classList.toggle("liked", isLiked);
     button.title = isLiked ? "Unlike" : "Like";
@@ -570,21 +571,21 @@ function renderGreeting(mixes = null) {
 }
 
 // Blurred artwork backdrops. The hero shows the current song's artwork, or
-// else the first mix's; the right panel shows the current song's only.
+// else the first mix's; the page-wide layer shows the current song's only.
 let homeHeroNowPlayingArtwork = null;
 let homeHeroFallbackArtwork = null;
 const homeHeroBackdrop = createAmbientBackdrop(
   document.getElementById("homeHeroBackdrop"),
   (url) => createArtworkImage(url, "ambient-backdrop-image", "eager"),
 );
-const panelBackdrop = createAmbientBackdrop(
-  document.getElementById("panelBackdrop"),
+const appBackdrop = createAmbientBackdrop(
+  document.getElementById("appAmbient"),
   (url) => createArtworkImage(url, "ambient-backdrop-image", "eager"),
 );
 
 function renderArtworkBackdrops() {
   homeHeroBackdrop.show(homeHeroNowPlayingArtwork || homeHeroFallbackArtwork);
-  panelBackdrop.show(homeHeroNowPlayingArtwork);
+  appBackdrop.show(homeHeroNowPlayingArtwork);
 }
 
 function buildShelfCard(track, badge) {
@@ -1333,12 +1334,75 @@ document.querySelectorAll(".panel-tab").forEach((tab) => {
   });
 });
 
+/** Opens the queue drawer on a tab; on phones it slides over the full player. */
+function openQueueDrawer(tab) {
+  showPanelTab(tab);
+  elements.rightSidebar.classList.add("open");
+  elements.queueOverlay.classList.remove("hidden");
+}
+
+// Phone full-screen player. Its buttons forward to the player bar's controls.
+const fullPlayer = createFullPlayer({
+  controls: {
+    playPause: elements.playPauseButton,
+    previous: playerExtras.previous,
+    next: elements.skipButton,
+    shuffle: playerExtras.shuffle,
+    repeat: playerExtras.repeat,
+    like: playerExtras.like,
+  },
+  helpers: { getArtworkUrl, displayTrack, formatDuration, createArtworkImage, getTrackKey, createAmbientBackdrop },
+  callbacks: {
+    seekTo: (positionMs) => seekTo(positionMs),
+    openPanel: (tab) => openQueueDrawer(tab),
+    openTrackMenu: (anchor, track) => trackMenu.open(anchor, normalizeTrack(track)),
+    describeContext: (payload) => {
+      const channel = (state.voiceChannels || []).find((item) => item.id === payload?.selectedVoiceChannelId);
+      if (payload?.connected && channel) return { label: "Playing in", value: channel.name };
+      return { label: "Ready in", value: channel?.guildName || elements.serverSelect.selectedOptions[0]?.textContent || "Last Music" };
+    },
+  },
+});
+
+// The phone's mini player: the play button plays or pauses, anything else opens the full player.
+const PHONE_LAYOUT = window.matchMedia("(max-width: 768px)");
+const miniPlayer = document.querySelector(".player-now-playing");
+
+/** On phones the mini player is a button; on desktop it is plain text. */
+function syncMiniPlayerRole() {
+  if (PHONE_LAYOUT.matches) {
+    miniPlayer.setAttribute("role", "button");
+    miniPlayer.tabIndex = 0;
+    miniPlayer.setAttribute("aria-label", "Open the player");
+  } else {
+    miniPlayer.removeAttribute("role");
+    miniPlayer.removeAttribute("tabindex");
+    miniPlayer.removeAttribute("aria-label");
+  }
+}
+miniPlayer.addEventListener("click", (event) => {
+  if (!PHONE_LAYOUT.matches || event.target.closest("button")) return;
+  fullPlayer.open();
+});
+miniPlayer.addEventListener("keydown", (event) => {
+  if (!PHONE_LAYOUT.matches || event.target !== miniPlayer) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  fullPlayer.open();
+});
+PHONE_LAYOUT.addEventListener("change", (event) => {
+  syncMiniPlayerRole();
+  if (!event.matches) fullPlayer.close();
+});
+syncMiniPlayerRole();
+
 function renderNowPlaying(payload) {
   state.lastPayload = payload;
   lyricsPanel.update(payload);
   if (state.currentView === "server") serverView.render(payload);
   renderQueueNow(payload);
   renderPlayerExtras(payload);
+  fullPlayer.render(payload);
 }
 
 async function runPlayerAction(path, body, failureText) {

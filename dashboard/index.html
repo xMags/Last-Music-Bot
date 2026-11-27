@@ -15,6 +15,8 @@
     <link rel="stylesheet" href="/styles.css?v=27" />
   </head>
   <body>
+    <!-- The current song's cover, blurred behind the whole app (styles/ambient.css) -->
+    <div class="app-ambient" id="appAmbient" aria-hidden="true"></div>
 
     <!-- Login Overlay -->
     <div class="login-overlay" id="loginOverlay">
@@ -746,8 +748,6 @@
 
       <!-- Right Sidebar Queue -->
       <aside class="right-sidebar glass-panel" id="rightSidebar">
-        <!-- Blurred artwork of the current song, fading out down the panel -->
-        <div class="panel-backdrop" id="panelBackdrop" aria-hidden="true"></div>
         <div class="panel-tabs" role="tablist" aria-label="Queue and lyrics">
           <button type="button" class="panel-tab active" role="tab" id="panelTabQueue" aria-selected="true" aria-controls="panelQueue" data-panel-tab="queue">Up Next</button>
           <button type="button" class="panel-tab" role="tab" id="panelTabLyrics" aria-selected="false" aria-controls="panelLyrics" data-panel-tab="lyrics" tabindex="-1">Lyrics</button>
@@ -868,6 +868,73 @@
         </nav>
       </footer>
     </div>
+
+    <!-- Phone full-screen player, opened from the mini player -->
+    <section class="full-player hidden" id="fullPlayer" role="dialog" aria-modal="true" aria-label="Now playing">
+      <div class="full-player-sheet">
+        <div class="full-player-backdrop" id="fullPlayerBackdrop" aria-hidden="true"></div>
+        <header class="full-player-head">
+          <button type="button" class="full-player-icon-btn" id="fullPlayerClose" aria-label="Close the player">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="full-player-context">
+            <span class="full-player-context-label" id="fullPlayerContextLabel">Playing in</span>
+            <strong class="full-player-context-value" id="fullPlayerContext"></strong>
+          </div>
+          <button type="button" class="full-player-icon-btn" id="fullPlayerMore" aria-label="More options for this song" aria-haspopup="menu">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="12" cy="19" r="2"></circle></svg>
+          </button>
+        </header>
+
+        <div class="full-player-art" id="fullPlayerArt"></div>
+
+        <div class="full-player-info">
+          <div class="full-player-text">
+            <h2 class="full-player-title" id="fullPlayerTitle">Nothing playing</h2>
+            <p class="full-player-artist" id="fullPlayerArtist"></p>
+          </div>
+          <button type="button" class="full-player-like" id="fullPlayerLike" aria-label="Like" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
+          </button>
+        </div>
+
+        <div class="full-player-progress">
+          <input type="range" class="full-player-seek" id="fullPlayerSeek" min="0" max="1" step="1" value="0" aria-label="Song position" />
+          <div class="full-player-times">
+            <span id="fullPlayerElapsed">0:00</span>
+            <span id="fullPlayerTotal">0:00</span>
+          </div>
+        </div>
+
+        <div class="full-player-controls">
+          <button type="button" class="full-player-ctrl is-small" id="fullPlayerShuffle" aria-label="Shuffle the queue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>
+          </button>
+          <button type="button" class="full-player-ctrl" id="fullPlayerPrevious" aria-label="Previous">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 5.5v13L9 12zM5 5h2v14H5z"></path></svg>
+          </button>
+          <button type="button" class="full-player-play" id="fullPlayerPlay" aria-label="Play"></button>
+          <button type="button" class="full-player-ctrl" id="fullPlayerNext" aria-label="Next">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5.5v13l9-6.5zM17 5h2v14h-2z"></path></svg>
+          </button>
+          <button type="button" class="full-player-ctrl is-small repeat-btn" id="fullPlayerRepeat" aria-label="Repeat: off" data-mode="off">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"></path><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"></path><path d="M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
+            <span class="repeat-one-badge" aria-hidden="true">1</span>
+          </button>
+        </div>
+
+        <nav class="full-player-foot" aria-label="Lyrics and queue">
+          <button type="button" class="full-player-foot-btn" id="fullPlayerLyrics">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h11a2 2 0 0 1 2 2v3"></path><path d="M4 5v12l3-3h5"></path><path d="M7 9h6M7 12h3"></path><path d="M19 12v6.5"></path><circle cx="17.5" cy="18.5" r="1.8"></circle><path d="M19 12l2 .8"></path></svg>
+            <span>Lyrics</span>
+          </button>
+          <button type="button" class="full-player-foot-btn" id="fullPlayerQueue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h12M3 11h12M3 16h7"></path><path d="M19 9v8.5"></path><circle cx="17.5" cy="17.5" r="1.8"></circle><path d="M19 9l2 .8"></path></svg>
+            <span>Queue</span>
+          </button>
+        </nav>
+      </div>
+    </section>
 
     <div class="modal-overlay hidden" id="playlistPickerOverlay">
       <div class="modal-card glass-panel" role="dialog" aria-modal="true" aria-labelledby="playlistPickerTitle">
