@@ -9,6 +9,7 @@ import {
   EmbedBuilder,
   ModalBuilder,
   ModalSubmitInteraction,
+  PermissionFlagsBits,
   StringSelectMenuBuilder,
   StringSelectMenuInteraction,
   TextInputBuilder,
@@ -20,6 +21,7 @@ import { PlayerManager } from "../player/playerManager";
 import type { PlaylistRow } from "../store/libraryStore";
 import type { PlayerStateResponse, TrackSummary, VoiceChannelSummary } from "../types";
 import { CONTROL_PANEL_LAUNCH_BUTTON_ID } from "./controlPanelIds";
+import { assertCanControlPlayback } from "./commands/voiceGuard";
 
 const CONTROL_NAMESPACE = "control";
 const SESSION_TTL_MS = 15 * 60 * 1000;
@@ -69,6 +71,8 @@ type ControlContext = {
   state: PlayerStateResponse;
   allowedVoiceChannels: VoiceChannelSummary[];
   memberVoiceChannelId: string | null;
+  /** Manage Server members may control playback from outside the voice channel. */
+  canManageGuild: boolean;
 };
 
 export type ControlSession = {
@@ -1905,6 +1909,7 @@ export class DiscordControlPanelController {
       state,
       allowedVoiceChannels: state.allowedVoiceChannels.filter((channel) => channel.guildId === session.guildId),
       memberVoiceChannelId: this.getMemberVoiceChannelId(interaction),
+      canManageGuild: Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)),
     };
   }
 
@@ -1922,17 +1927,7 @@ export class DiscordControlPanelController {
   }
 
   private requireSameVoiceChannel(context: ControlContext): void {
-    if (!context.state.connected || !context.state.selectedVoiceChannelId) {
-      throw new Error("The bot is not connected to a voice channel.");
-    }
-
-    if (!context.memberVoiceChannelId) {
-      throw new Error("Join the bot's voice channel to use playback controls.");
-    }
-
-    if (context.memberVoiceChannelId !== context.state.selectedVoiceChannelId) {
-      throw new Error("You must be in the same voice channel as the bot to use that control.");
-    }
+    assertCanControlPlayback(context.state, context.memberVoiceChannelId, context.canManageGuild);
   }
 
   private requireAllowedViewerVoiceChannel(context: ControlContext): string {

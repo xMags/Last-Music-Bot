@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, GuildMember } from "discord.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, GuildMember, PermissionFlagsBits } from "discord.js";
 import { Command } from "./Command";
 import { userFacingMessage } from "../../api/errors";
 import type { Logger } from "../../logger";
@@ -40,21 +40,27 @@ export const playCommand: Command = {
 
       const track = searchResult.results[0];
 
-      try {
+      // Connect only when needed: connecting again restarts the current song,
+      // and moving channels would take the music away from people listening.
+      const playerState = await playerManager.getState(interaction.guildId);
+      const botChannelId = playerState.connected ? playerState.selectedVoiceChannelId : null;
+      if (!botChannelId) {
         await playerManager.connect(voiceChannel.id, interaction.guildId);
-      } catch (err: any) {
-        if (!err.message?.includes("moving to a new voice channel")) {
-             // Ignoring soft errors if already connected elsewhere
+      } else if (botChannelId !== voiceChannel.id) {
+        if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+          await interaction.editReply(`I'm already playing in <#${botChannelId}>. Join that channel to add songs.`);
+          return;
         }
+        await playerManager.connect(voiceChannel.id, interaction.guildId);
       }
-      
+
       const state = await playerManager.enqueue(track.encodedTrack, interaction.guildId, {
         userId: interaction.user.id,
         username: interaction.user.username,
       });
 
       const embed = new EmbedBuilder()
-        .setColor("#43d9bd")
+        .setColor("#3FE0F0")
         .setTitle("Added to Queue")
         .setDescription(`**${track.title}** by ${track.author}`)
         .setThumbnail(track.artworkUrl || null);
