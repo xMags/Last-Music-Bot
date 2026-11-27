@@ -815,6 +815,7 @@
   border: 3px solid var(--surface);
   cursor: pointer;
 }
+.settings-range:disabled { opacity: 0.4; cursor: not-allowed; }
 .settings-value {
   font-size: 0.92rem;
   font-weight: 700;
@@ -2683,7 +2684,8 @@ label.settings-row-title { cursor: pointer; }
   transition: opacity 0.7s ease;
 }
 .home-hero-backdrop.is-ready { opacity: 0.85; }
-.home-hero-backdrop-image {
+/* The blurred artwork itself, shared by the hero and the right panel. */
+.ambient-backdrop-image {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -2895,6 +2897,109 @@ label.settings-row-title { cursor: pointer; }
 .panel-pane { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .panel-pane.hidden { display: none; }
 .panel-pane .sidebar-header { padding-top: 12px; }
+
+/* The panel takes on the current cover's colours at the top and fades back
+   to the plain surface by the middle, so the queue stays calm to read. */
+.right-sidebar { position: relative; isolation: isolate; }
+.panel-backdrop {
+  position: absolute;
+  top: -80px;
+  left: -60px;
+  right: -60px;
+  height: 640px;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.7s ease;
+  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.6) 45%, transparent 85%);
+}
+.panel-backdrop.is-ready { opacity: 0.42; }
+.panel-tabs {
+  background: rgba(10, 12, 22, 0.55);
+  border-color: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(12px);
+}
+
+/* Now playing: a lit edge on the cover and the full title over two lines. */
+.queue-now-art {
+  border-radius: 18px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.queue-now-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  font-size: 21px;
+  line-height: 27px;
+  letter-spacing: -0.015em;
+}
+.queue-now-label { display: inline-flex; align-items: center; gap: 8px; }
+/* Three small bars beside the label; they bounce only while playing. */
+.queue-now-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
+.queue-now-bars span {
+  width: 3px;
+  height: 4px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.queue-now.is-playing .queue-now-bars span { animation: queue-now-bar 0.9s ease-in-out infinite; }
+.queue-now.is-playing .queue-now-bars span:nth-child(2) { animation-delay: -0.3s; }
+.queue-now.is-playing .queue-now-bars span:nth-child(3) { animation-delay: -0.6s; }
+@keyframes queue-now-bar {
+  0%, 100% { height: 3px; }
+  50% { height: 11px; }
+}
+
+/* Up next: the count and total length sit under the heading. */
+.sidebar-header-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sidebar-header-meta { font-size: 12px; color: var(--text-faint); }
+.sidebar-header-meta:empty { display: none; }
+/* The list fades out at its bottom edge instead of being cut off. */
+#panelQueue .sidebar-scrollable {
+  mask-image: linear-gradient(180deg, #000 calc(100% - 36px), transparent 100%);
+}
+.queue-row { transition: background 0.15s ease; }
+.queue-row:hover { background: rgba(255, 255, 255, 0.04); }
+.queue-art { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); }
+.queue-empty {
+  margin-top: 8px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-faint);
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  background: transparent;
+}
+
+/* Lyrics messages (loading, none, instrumental) sit in the middle of the pane. */
+.lyrics-body:has(> .lyrics-message) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lyrics-message {
+  max-width: 240px;
+  padding: 0;
+  line-height: 1.55;
+}
+.lyrics-message::before {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--text-faint) 0 3px, transparent 4px),
+    radial-gradient(circle, transparent 0 17px, rgba(138, 145, 170, 0.35) 18px 19px, transparent 20px);
+  opacity: 0.8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-now.is-playing .queue-now-bars span { animation: none; height: 8px; }
+  .panel-backdrop { transition: none; }
+}
 
 .lyrics-body {
   flex: 1;

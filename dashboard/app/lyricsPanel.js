@@ -45,11 +45,11 @@ export function createLyricsPanel({ api, body, callbacks }) {
   function render() {
     activeIndex = -1;
     if (!lyrics) {
-      message("No lyrics found for this song.");
+      message("No lyrics are available for this song yet.");
       return;
     }
     if (lyrics.instrumental && !lyrics.synced && !lyrics.plain) {
-      message("Instrumental, no lyrics.");
+      message("This one's instrumental, so there are no words to follow.");
       return;
     }
     const credit = document.createElement("p");
@@ -101,7 +101,7 @@ export function createLyricsPanel({ api, body, callbacks }) {
     } catch {
       if (id !== requestId) return;
       trackKey = null;
-      message("Couldn't load lyrics right now.");
+      message("Couldn't load lyrics right now. Try again in a moment.");
     }
   }
 
