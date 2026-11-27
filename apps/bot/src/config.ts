@@ -5,6 +5,7 @@ import type { Client } from "discord.js";
 import dotenv from "dotenv";
 import { z } from "zod";
 import type { Logger } from "./logger";
+import { isYouTubeMusicChartId, type YouTubeMusicChartId } from "./youtube/youtubeChartsService";
 
 const repoRoot = path.resolve(__dirname, "../../..");
 
@@ -144,6 +145,8 @@ const envSchema = z.object({
   BACKUP_HOURLY_RETENTION: z.coerce.number().int().nonnegative().default(48),
   BACKUP_DAILY_RETENTION: z.coerce.number().int().nonnegative().default(14),
   AUDIT_LOG_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+  // Comma-separated YouTube Music charts for the Home page; see youtubeChartsService.
+  YOUTUBE_MUSIC_CHARTS: z.string().default("global"),
   DISCORD_CLIENT_SECRET: z.string().default(""),
   JWT_SECRET: z.preprocess(
     (value) => {
@@ -175,6 +178,10 @@ export type AppConfig = {
   spotifyClientId: string | null;
   spotifyClientSecret: string | null;
   spotifyMarket?: string | null;
+  /** YouTube Music charts shown on Home, in order. Empty hides the shelf. */
+  youtubeMusicCharts?: YouTubeMusicChartId[];
+  /** Names in YOUTUBE_MUSIC_CHARTS that are not known charts. */
+  unknownYouTubeMusicCharts?: string[];
   webHost: string;
   webPort: number;
   webUrl: string;
@@ -202,8 +209,18 @@ export type RuntimeConfig = Omit<AppConfig, "configuredGuildId"> & {
   autoDetectedGuild: boolean;
 };
 
+/** Splits the setting into known chart names and unknown ones (reported as a warning). */
+function parseYouTubeMusicCharts(value: string): { known: YouTubeMusicChartId[]; unknown: string[] } {
+  const names = [...new Set(value.split(",").map((name) => name.trim().toLowerCase()).filter(Boolean))];
+  return {
+    known: names.filter(isYouTubeMusicChartId),
+    unknown: names.filter((name) => !isYouTubeMusicChartId(name)),
+  };
+}
+
 export function loadConfig(): AppConfig {
   const env = envSchema.parse(process.env);
+  const youtubeMusicCharts = parseYouTubeMusicCharts(env.YOUTUBE_MUSIC_CHARTS);
   const legacyJwtSecret = env.JWT_SECRET ?? null;
   const sessionSigningKey = env.SESSION_SIGNING_KEY ?? legacyJwtSecret ?? "change-me-in-production";
   const dataEncryptionKey = env.DATA_ENCRYPTION_KEY ?? legacyJwtSecret ?? "change-me-in-production";
@@ -232,6 +249,8 @@ export function loadConfig(): AppConfig {
     spotifyClientId: env.SPOTIFY_CLIENT_ID ?? null,
     spotifyClientSecret: env.SPOTIFY_CLIENT_SECRET ?? null,
     spotifyMarket: env.SPOTIFY_MARKET ?? null,
+    youtubeMusicCharts: youtubeMusicCharts.known,
+    unknownYouTubeMusicCharts: youtubeMusicCharts.unknown,
     webHost: env.WEB_HOST,
     webPort: env.WEB_PORT,
     webUrl: env.WEB_URL,
@@ -265,6 +284,10 @@ function isDefaultSecretValue(value: string | null | undefined): boolean {
 
 export function getOperationalWarnings(config: AppConfig): string[] {
   const warnings: string[] = [];
+
+  if (config.unknownYouTubeMusicCharts?.length) {
+    warnings.push(`YOUTUBE_MUSIC_CHARTS has unknown names, ignored: ${config.unknownYouTubeMusicCharts.join(", ")}.`);
+  }
 
   if (isDefaultSecretValue(config.sessionSigningKey)) {
     warnings.push("SESSION_SIGNING_KEY is still using a sample value.");

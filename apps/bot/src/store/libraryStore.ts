@@ -662,6 +662,11 @@ export class LibraryStore {
 
   // ── Home Recommendations ────────────────────────────────────────────
 
+  /** Every play since `sinceIso`, newest first; feeds mixes and listening stats. */
+  getHistorySince(userId: string, sinceIso: string, limit = 5_000): { track: TrackSummary; playedAt: string }[] {
+    return this.historyRepository.getHistorySince(userId, sinceIso, limit);
+  }
+
   /** "Jump Back In" – recent unique tracks the user listened to */
   getRecentUniqueHistory(userId: string, limit = 12): { track: TrackSummary; playedAt: string }[] {
     return this.historyRepository.getRecentUniqueHistory(userId, limit);

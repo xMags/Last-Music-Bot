@@ -10,6 +10,7 @@ import { SpotifyCatalogService } from "./spotify/spotifyCatalogService";
 import { SpotifyEmbedPlaylistService } from "./spotify/spotifyEmbedPlaylistService";
 import { SpotifyPlaylistImportService } from "./spotify/spotifyPlaylistImportService";
 import { YouTubePlaylistImportService } from "./youtube/youtubePlaylistImportService";
+import { YouTubeChartsService } from "./youtube/youtubeChartsService";
 import { SpotifyPublicPlaylistService } from "./spotify/spotifyPublicPlaylistService";
 import { PlayerStore } from "./store/playerStore";
 import { LibraryStore } from "./store/libraryStore";
@@ -42,6 +43,7 @@ async function main(): Promise<void> {
     spotifyPublic,
   );
   const youtubePlaylistImporter = new YouTubePlaylistImportService(lavalink, libraryStore, logger);
+  const youtubeCharts = new YouTubeChartsService(lavalink, config.youtubeMusicCharts ?? [], logger);
 
   discordClient.on("raw", (packet: any) => {
     lavalink.sendRawData(packet);
@@ -80,6 +82,7 @@ async function main(): Promise<void> {
     spotifyAuth,
     spotifyPlaylistImporter,
     youtubePlaylistImporter,
+    youtubeCharts,
     logger,
   });
   const server = http.createServer(app);
