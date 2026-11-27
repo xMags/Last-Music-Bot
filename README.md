@@ -8,6 +8,17 @@
   A self-hosted Discord music bot with a web dashboard, Discord control panels and saved libraries. Runs with Docker.
 </p>
 
+> [!IMPORTANT]
+> **A note before you start**
+>
+> Last Music Bot is built for self-hosting: run it for yourself, your friends or your own community. It's also a good project to learn from if you're curious how a Discord music bot, Lavalink and a web dashboard fit together.
+>
+> Please don't use it to sell or charge for access to copyrighted music. Streaming music you don't have the rights to, for profit, is illegal in most countries, and that is not what this project is for.
+>
+> This is a very early build. Development of the bot moved to a private project about a year ago, so this repository will only get occasional updates, such as Lavalink and plugin updates to keep playback working. Expect rough edges.
+>
+> It's yours to build on: feel free to fork it, change anything you like, or open a pull request.
+
 <p align="center">
   <img alt="Docker Compose" src="https://img.shields.io/badge/RUNTIME-DOCKER_COMPOSE-2496ED?style=for-the-badge&labelColor=3a3f47&logo=docker&logoColor=white" />
   <img alt="TypeScript" src="https://img.shields.io/badge/LANGUAGE-TYPESCRIPT-3178C6?style=for-the-badge&labelColor=3a3f47&logo=typescript&logoColor=white" />
