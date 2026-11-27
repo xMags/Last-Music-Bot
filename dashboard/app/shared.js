@@ -9,6 +9,7 @@ export const state = {
   playing: false,
   paused: false,
   currentTrack: null,
+  repeatMode: "off",
   currentView: "home",
   user: null,
   likedTracks: [],

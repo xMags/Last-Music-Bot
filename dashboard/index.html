@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=24" />
+    <link rel="stylesheet" href="/styles.css?v=25" />
   </head>
   <body>
 
@@ -151,35 +151,7 @@
 
           <!-- Home View -->
           <section class="view-section active" id="viewHome">
-            <!-- Now Playing (shown while a track is loaded) -->
-            <section class="now-hero hidden" id="nowHero" aria-label="Now playing">
-              <div class="now-hero-art" id="nowHeroArt"></div>
-              <div class="now-hero-body">
-                <span class="now-hero-status" id="nowHeroStatus"><span class="now-hero-dot" aria-hidden="true"></span><span id="nowHeroStatusText">Now playing</span></span>
-                <h1 class="now-hero-title" id="nowHeroTitle"></h1>
-                <p class="now-hero-meta" id="nowHeroMeta"></p>
-                <div class="now-hero-progress">
-                  <span id="nowHeroElapsed">0:00</span>
-                  <div class="now-hero-track"><div class="now-hero-fill" id="nowHeroFill"></div></div>
-                  <span id="nowHeroDuration">0:00</span>
-                </div>
-                <div class="now-hero-actions">
-                  <button type="button" class="now-hero-play" id="nowHeroPlayPause" aria-label="Pause"></button>
-                  <button type="button" class="now-hero-icon" id="nowHeroSkip" aria-label="Skip">
-                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5.5v13l9-6.5zM17 5h2v14h-2z"></path></svg>
-                  </button>
-                  <button type="button" class="now-hero-icon now-hero-like" id="nowHeroLike" aria-label="Like" aria-pressed="false">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
-                  </button>
-                  <button type="button" class="now-hero-pill" id="nowHeroSave">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
-                    Save to playlist
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            <!-- Hero Greeting (shown when nothing is loaded) -->
+            <!-- Hero Greeting -->
             <div class="home-hero glass-panel" id="homeHero">
               <div class="home-hero-content">
                 <h1 class="home-hero-greeting" id="homeGreeting">Good evening</h1>
@@ -203,26 +175,6 @@
               <!-- Quick picks: one tap plays a whole collection -->
               <section class="quick-picks hidden" id="quickPicks" aria-label="Quick picks" data-home-shelf="quickPicks">
                 <div class="quick-pick-grid" id="quickPickGrid"></div>
-              </section>
-
-              <!-- This week's listening -->
-              <section class="home-stats hidden" id="homeStats" aria-label="Your week in music" data-home-shelf="stats">
-                <div class="home-stat">
-                  <span class="home-stat-value" id="statPlays">0</span>
-                  <span class="home-stat-label">plays this week</span>
-                </div>
-                <div class="home-stat">
-                  <span class="home-stat-value" id="statTracks">0</span>
-                  <span class="home-stat-label">different songs</span>
-                </div>
-                <div class="home-stat">
-                  <span class="home-stat-value" id="statTime">0 min</span>
-                  <span class="home-stat-label">listened, roughly</span>
-                </div>
-                <div class="home-stat home-stat-artist">
-                  <span class="home-stat-value truncate" id="statArtist">-</span>
-                  <span class="home-stat-label">your top artist</span>
-                </div>
               </section>
 
               <!-- ── For you ── -->
@@ -554,13 +506,13 @@
                       <div class="setting-card-body">
                         <span class="setting-card-label">Autoplay Related Tracks</span>
                         <div class="settings-toggle-row">
-                          <span class="settings-toggle-desc">Keep playback going with Spotify-based related tracks when the queue runs out</span>
+                          <span class="settings-toggle-desc">When the queue runs out, keep playing related songs from YouTube Music radio</span>
                           <label class="toggle-switch">
                             <input type="checkbox" id="guildSettingAutoplay" />
                             <span class="toggle-slider"></span>
                           </label>
                         </div>
-                        <span class="settings-hint">Requires Spotify Web API credentials on the host.</span>
+                        <span class="settings-hint">On by default. Needs no setup.</span>
                       </div>
                     </div>
 
@@ -646,27 +598,34 @@
             <p id="currentMeta" class="truncate">Queue up a track to begin playback.</p>
             <span id="playbackMode" class="track-mode">Stopped</span>
           </div>
+          <button id="playerLikeButton" type="button" class="ctrl-btn player-like-btn" title="Like" aria-label="Like" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z"></path></svg>
+          </button>
         </div>
 
         <div class="player-controls">
           <div class="controls-main">
-            <!-- Stop -->
-            <button id="stopButton" type="button" class="ctrl-btn" title="Stop">
-              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+            <button id="shuffleButton" type="button" class="ctrl-btn ctrl-secondary" title="Shuffle the queue" aria-label="Shuffle the queue">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>
             </button>
-            <!-- Play/Pause -->
+            <button id="previousButton" type="button" class="ctrl-btn" title="Previous" aria-label="Previous">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 5.5v13L9 12zM5 5h2v14H5z"></path></svg>
+            </button>
             <button id="playPauseButton" type="button" class="ctrl-btn play-btn" title="Play">
               <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
             </button>
-            <!-- Skip -->
-            <button id="skipButton" type="button" class="ctrl-btn" title="Skip">
-              <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"></line></svg>
+            <button id="skipButton" type="button" class="ctrl-btn" title="Next" aria-label="Next">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5.5v13l9-6.5zM17 5h2v14h-2z"></path></svg>
+            </button>
+            <button id="repeatButton" type="button" class="ctrl-btn ctrl-secondary repeat-btn" title="Repeat: off" aria-label="Repeat: off" data-mode="off">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"></path><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"></path><path d="M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
+              <span class="repeat-one-badge" aria-hidden="true">1</span>
             </button>
           </div>
-          <!-- Premium Wavy Progress Bar with Room -->
+          <!-- Progress; click or use the arrow keys to seek -->
           <div class="progress-bar-wrapper">
             <div class="time-current">0:00</div>
-            <div class="squgl-player-container">
+            <div class="squgl-player-container" id="progressTrack" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
               <div class="played-wave" id="progressWave"></div>
               <div class="thumb"></div>
               <div class="unplayed-line"></div>
@@ -676,6 +635,14 @@
         </div>
 
         <div class="player-voice-controls">
+          <label class="volume-control" title="Volume">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path></svg>
+            <span class="visually-hidden">Volume</span>
+            <input type="range" id="volumeSlider" min="0" max="100" step="1" value="100" />
+          </label>
+          <button id="stopButton" type="button" class="ctrl-btn ctrl-secondary" title="Stop and clear the queue" aria-label="Stop and clear the queue">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+          </button>
           <label class="voice-picker-minimal">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="voice-icon"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
             <select id="voiceChannelSelect"></select>
@@ -903,6 +870,6 @@
       </li>
     </template>
 
-    <script type="module" src="/app.js?v=29"></script>
+    <script type="module" src="/app.js?v=30"></script>
   </body>
 </html>
