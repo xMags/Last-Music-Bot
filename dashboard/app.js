@@ -622,6 +622,7 @@ async function loadHomeView() {
   greetingEl.textContent = `${getTimeGreeting()}${name ? ", " + name : ""}`;
 
   void homeExtras.loadCharts();
+  void homeExtras.loadMoods();
 
   // Fetch suggestions
   try {
@@ -629,7 +630,7 @@ async function loadHomeView() {
 
     populateShelf("carouselJumpBackIn", "shelfJumpBackIn", data.jumpBackIn, (item) => ({
       track: item.track,
-      badge: null,
+      badge: item.playedAt ? `Played ${timeAgo(item.playedAt)}` : null,
     }));
 
     populateShelf("carouselOnRotation", "shelfOnRotation", data.onRotation, (item) => ({
@@ -660,6 +661,10 @@ async function loadHomeView() {
       // Quick picks fall back to what is already loaded.
     }
     homeExtras.renderQuickPicks({ likedTracks: state.likedTracks, mixes, playlists });
+    homeExtras.renderLiked(state.likedTracks);
+    // Nothing played or liked yet: greet instead of showing empty personal shelves.
+    homeExtras.renderWelcome(!data.jumpBackIn?.length && !mixes.length && !state.likedTracks.length);
+    homeExtras.updateTiers();
 
   } catch (err) {
     // Silently fail — shelves just stay hidden
@@ -1090,9 +1095,47 @@ const PAUSE_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="tr
 const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"></path></svg>';
 let nowHeroArtworkUrl = null;
 
+// The queue panel's large artwork and title for the current song.
+const queueNow = {
+  root: document.getElementById("queueNow"),
+  art: document.getElementById("queueNowArt"),
+  label: document.getElementById("queueNowLabel"),
+  title: document.getElementById("queueNowTitle"),
+  meta: document.getElementById("queueNowMeta"),
+};
+let queueNowArtworkUrl;
+
+function renderQueueNow(payload) {
+  if (!queueNow.root) return;
+  const current = payload.current;
+  queueNow.root.classList.toggle("hidden", !current);
+  if (!current) {
+    queueNowArtworkUrl = undefined;
+    queueNow.art.replaceChildren();
+    return;
+  }
+
+  const isPlaying = payload.playing && !payload.paused;
+  queueNow.label.textContent = !payload.connected ? "Loaded" : isPlaying ? "Now playing" : "Paused";
+  queueNow.title.textContent = current.title;
+  queueNow.title.title = current.title;
+  queueNow.meta.textContent = [current.author, current.requestedByUsername ? `Added by ${current.requestedByUsername}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+  const artworkUrl = getArtworkUrl(current);
+  if (artworkUrl !== queueNowArtworkUrl) {
+    queueNowArtworkUrl = artworkUrl;
+    queueNow.art.replaceChildren(
+      artworkUrl ? createArtworkImage(artworkUrl, "queue-now-image", "eager") : createMusicNotePlaceholder("queue-now-placeholder", 64),
+    );
+  }
+}
+
 // Mirrors the player bar on the Home view. Playback buttons forward to the
 // player bar's own buttons so both share one set of handlers and rules.
 function renderNowPlayingHero(payload) {
+  renderQueueNow(payload);
   if (!nowHero.root) return;
   const viewHome = document.getElementById("viewHome");
   const current = payload.current;
@@ -1274,7 +1317,55 @@ async function loadHistoryView() {
 let settingsGuilds = [];
 let settingsSelectedGuildId = null;
 
+// Home shelves a user can turn off, in the order Home shows them.
+const HOME_SHELF_OPTIONS = [
+  ["quickPicks", "Quick picks"],
+  ["stats", "This week"],
+  ["mixes", "Your mixes"],
+  ["jumpBackIn", "Listen again"],
+  ["rediscover", "Rediscover"],
+  ["charts", "YouTube Music charts"],
+  ["artists", "Popular artists"],
+  ["trending", "Trending in your server"],
+  ["onRotation", "Most played"],
+  ["liked", "Your liked songs"],
+  ["recentlyLiked", "Recently added"],
+  ["moods", "Moods and genres"],
+  ["genreCharts", "Charts by genre"],
+];
+
+function parseHiddenShelves(value) {
+  const known = new Set(HOME_SHELF_OPTIONS.map(([key]) => key));
+  return String(value || "").split(",").map((key) => key.trim()).filter((key) => known.has(key));
+}
+
+function renderHomeShelfToggles(hidden) {
+  const container = document.getElementById("homeShelfToggles");
+  if (!container) return;
+  container.replaceChildren(...HOME_SHELF_OPTIONS.map(([key, label]) => {
+    const row = document.createElement("label");
+    row.className = "home-shelf-toggle";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = key;
+    input.checked = !hidden.includes(key);
+    const text = document.createElement("span");
+    text.textContent = label;
+    row.append(input, text);
+    return row;
+  }));
+}
+
+function readHiddenShelvesFromToggles() {
+  return [...document.querySelectorAll("#homeShelfToggles input[type=checkbox]")]
+    .filter((input) => !input.checked)
+    .map((input) => input.value);
+}
+
 async function loadSettingsView() {
+  // Shown before settings load so a failed load never saves "show nothing hidden" by accident.
+  renderHomeShelfToggles(homeExtras.getHiddenShelves());
+
   // Load user settings
   try {
     const data = await fetchJson("/api/settings");
@@ -1286,6 +1377,7 @@ async function loadSettingsView() {
     if (settings.defaultVolume) volumeEl.value = settings.defaultVolume;
     if (settings.theme) themeEl.value = settings.theme;
     applyTheme(themeEl.value);
+    renderHomeShelfToggles(parseHiddenShelves(settings.homeHiddenShelves));
     if (settings.saveHistory !== undefined) saveHistoryEl.checked = settings.saveHistory !== "false";
     document.getElementById("settingVolumeValue").textContent = `${volumeEl.value}%`;
   } catch {
@@ -1623,8 +1715,13 @@ const trackMenu = createTrackMenu({
 const homeExtras = createHomeExtras({
   api: { fetchJson, postGuildJson },
   helpers: { buildShelfCard, createArtworkImage, createMusicNotePlaceholder, getArtworkUrl },
-  callbacks: { refreshState, showError: (message) => setErrorBanner(message) },
+  callbacks: {
+    refreshState,
+    showError: (message) => setErrorBanner(message),
+    openView: (view) => switchView(view),
+  },
 });
+homeExtras.bindEvents();
 
 const playlistsDomain = createPlaylistsDomain({
   state,
@@ -1877,8 +1974,10 @@ document.getElementById("saveUserSettingsBtn").addEventListener("click", async (
       defaultVolume: document.getElementById("settingVolume").value,
       theme: document.getElementById("settingTheme").value,
       saveHistory: document.getElementById("settingSaveHistory").checked ? "true" : "false",
+      homeHiddenShelves: readHiddenShelvesFromToggles().join(","),
     });
     applyTheme(document.getElementById("settingTheme").value);
+    homeExtras.setHiddenShelves(readHiddenShelvesFromToggles());
     showSettingsFeedback("userSettingsFeedback", "✓ Settings saved!");
   } catch (err) {
     showSettingsFeedback("userSettingsFeedback", "Failed to save settings.", true);
@@ -1927,7 +2026,10 @@ async function boot() {
   initializeResponsiveLayoutShell();
 
   fetchJson("/api/settings")
-    .then((data) => applyTheme(data?.settings?.theme))
+    .then((data) => {
+      applyTheme(data?.settings?.theme);
+      homeExtras.setHiddenShelves(parseHiddenShelves(data?.settings?.homeHiddenShelves));
+    })
     .catch(() => {});
 
   // Set up polling early so UI stays alive even if initial loads fail
