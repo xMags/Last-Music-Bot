@@ -1,513 +1,304 @@
-/* ── Responsive & Floating Queue ─────────────────────────────────────── */
-
-.queue-overlay, .nav-overlay {
+/* ── Drawers, overlays and toggles ─────────────────────────────────── */
+.queue-overlay,
+.nav-overlay {
   position: fixed;
   inset: 0;
   bottom: var(--safe-bottom);
-  background: rgba(0,0,0,0.5);
-  backdrop-filter: blur(3px);
+  background: rgba(4, 5, 10, 0.7);
   z-index: 999;
-  transition: opacity 0.2s ease;
 }
 
-.mobile-queue-toggle, .mobile-nav-toggle {
+.mobile-queue-toggle,
+.mobile-nav-toggle {
   display: none;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: var(--text-main);
-  border-radius: 12px;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s ease;
   flex-shrink: 0;
-  min-width: 40px;
+  background: #121526;
+  border: 1px solid var(--line-strong);
+  color: var(--text-main);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background 0.15s ease;
 }
-
-.mobile-queue-toggle {
-  margin-left: 12px;
-}
-
-.mobile-nav-toggle {
-  margin-right: 12px;
-}
-
-.mobile-queue-toggle:hover, .mobile-nav-toggle:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.mobile-queue-toggle svg, .mobile-nav-toggle svg {
+.mobile-queue-toggle:hover,
+.mobile-nav-toggle:hover { background: var(--surface-2); }
+.mobile-queue-toggle svg,
+.mobile-nav-toggle svg {
   width: 20px;
   height: 20px;
 }
 
-@media (max-width: 1200px) and (min-width: 1101px) {
-  .app-layout {
-    grid-template-columns: 80px 1fr 340px;
-  }
+/* ── Icon-only sidebar ─────────────────────────────────────────────── */
+@media (max-width: 1200px) and (min-width: 769px) {
+  .brand { padding: 0; justify-content: center; }
   .brand h1 { display: none; }
   .sidebar-nav .nav-label { display: none; }
-  .sidebar-bottom { display: none; }
+  .sidebar-bottom .system-status { display: none; }
   .sidebar { padding: 24px 12px; align-items: center; }
-  .sidebar-nav li { padding: 12px; justify-content: center; border-radius: 50%; }
+  .sidebar-nav li {
+    width: 48px;
+    padding: 0;
+    justify-content: center;
+  }
 }
 
-@media (max-width: 1100px) {
-  .app-layout {
-    grid-template-columns: 80px 1fr;
-  }
-  
-  .brand h1 { display: none; }
-  .sidebar-nav .nav-label { display: none; }
-  .sidebar-bottom { display: none; }
-  .sidebar { padding: 24px 12px; align-items: center; }
-  .sidebar-nav li { padding: 12px; justify-content: center; border-radius: 50%; }
+@media (max-width: 1200px) and (min-width: 1101px) {
+  .app-layout { grid-template-columns: 76px minmax(0, 1fr) 320px; }
+}
 
-  .mobile-queue-toggle {
-    display: flex;
-  }
-  
+/* ── Queue becomes a drawer ────────────────────────────────────────── */
+@media (max-width: 1100px) {
+  .app-layout { grid-template-columns: 76px minmax(0, 1fr); }
+
+  .mobile-queue-toggle { display: flex; }
+
   .right-sidebar {
     position: fixed;
     top: 0;
     right: -100%;
     bottom: var(--safe-bottom);
-    width: min(400px, 100vw);
+    width: min(380px, 100vw);
     z-index: 1000;
     transition: right 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-    background: var(--glass-strong-bg);
     border-radius: 20px 0 0 0;
-    border-left: 1px solid var(--panel-border);
+    box-shadow: -24px 0 48px rgba(0, 0, 0, 0.45);
   }
-  
-  .right-sidebar.open {
-    right: 0;
+  .right-sidebar.open { right: 0; }
+}
+
+@media (max-width: 960px) {
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  }
+  .player-voice-controls {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
   }
 }
 
+/* ── Phone ─────────────────────────────────────────────────────────── */
 @media (max-width: 768px) {
-  body {
-    background-attachment: scroll;
+  .app-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
   }
 
-  .app-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr auto; /* Dynamically size to player bar height */
-  }
-  
   .main-content {
     grid-column: 1;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
   }
-  
-  .mobile-nav-toggle {
-    display: flex;
-  }
-  
-  /* Left Sidebar Drawer */
-  .sidebar { 
+
+  .mobile-nav-toggle { display: flex; }
+
+  /* Left sidebar as a drawer for settings and status */
+  .sidebar {
     position: fixed;
     top: 0;
     left: -100%;
     bottom: var(--safe-bottom);
-    width: min(280px, calc(100vw - 20px));
+    width: min(288px, calc(100vw - 24px));
     z-index: 1000;
     transition: left 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-    background: var(--glass-strong-bg);
     border-radius: 0 20px 0 0;
-    border-right: 1px solid var(--panel-border);
+    box-shadow: 24px 0 48px rgba(0, 0, 0, 0.45);
     padding: 24px 16px;
     align-items: stretch;
   }
   .sidebar.nav-open { left: 0; }
-  
-  .brand h1 { display: block; font-size: 1.5rem;}
-  .sidebar-nav .nav-label { display: inline-block; padding-left: 10px;}
-  .sidebar-nav li { justify-content: flex-start; border-radius: 10px; width: 100%;}
-  .sidebar-bottom { display: flex; }
 
-  .settings-tabs { flex-direction: column; }
-  .settings-card { padding: 20px; }
-  .queue-overlay, .nav-overlay { bottom: var(--safe-bottom); }
-  .right-sidebar {
-    bottom: var(--safe-bottom);
-    width: min(360px, 100vw);
-  }
+  .right-sidebar { width: min(360px, 100vw); }
 
-  /* Topbar optimizations */
+  /* Top bar: menu, avatar, queue on one row; server and search below */
   .topbar {
-    position: relative;
-    top: auto;
-    left: auto;
-    right: auto;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "menu . avatar queue"
-      "server server server server"
+      "menu server avatar queue"
       "search search search search";
-    height: auto;
-    min-height: 0;
-    padding: 16px;
-    gap: 12px;
-    align-items: center;
-    justify-content: stretch;
-    border-bottom: 1px solid var(--panel-border);
-    background: rgba(18, 18, 18, 0.94);
-    z-index: 20;
+    padding: 14px 16px 6px;
+    gap: 10px;
   }
-
   .search-form {
     grid-area: search;
-    width: 100%;
     max-width: none;
-    min-width: 0;
   }
-
-  .topbar-actions {
-    display: contents;
-  }
-
-  .dropdown-username { display: none; }
-
-  .search-input-wrapper input {
-    min-height: 44px;
-    padding: 11px 14px 11px 42px;
-    font-size: 1rem;
-  }
-
-  .search-icon {
-    left: 14px;
-  }
-
+  .topbar-actions { display: contents; }
   .server-picker-minimal {
     grid-area: server;
     width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
   }
-
   .server-picker-minimal select {
     flex: 1 1 auto;
     width: 100%;
-    min-width: 0;
     max-width: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-
-  .user-profile {
-    grid-area: avatar;
-    justify-self: end;
-    align-self: center;
-  }
-
-  .mobile-nav-toggle {
-    grid-area: menu;
-    justify-self: start;
-    align-self: center;
-  }
-
-  .mobile-queue-toggle {
-    grid-area: queue;
-    justify-self: end;
-    align-self: center;
-  }
-
-  .mobile-queue-toggle,
-  .mobile-nav-toggle {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-  }
-
-  .mobile-queue-toggle {
-    margin-left: 0;
-  }
-
-  .mobile-nav-toggle {
-    margin-right: 0;
-  }
+  .user-profile { grid-area: avatar; }
+  .mobile-nav-toggle { grid-area: menu; }
+  .mobile-queue-toggle { grid-area: queue; }
+  .dropdown-username { display: none; }
 
   .scroll-area {
-    grid-row: 2;
-    min-height: 0;
     gap: 24px;
-    padding: 16px 16px calc(28px + env(safe-area-inset-bottom, 0px) + clamp(0px, calc(var(--player-bar-height) - 120px), 72px));
+    padding: 12px 16px 28px;
   }
 
-  .home-hero {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 18px;
-    padding: 24px 20px;
-  }
+  .view-section { gap: 24px; }
 
-  .home-hero::before {
-    top: -35%;
-    right: -30%;
-    width: 220px;
-    height: 220px;
+  /* Now playing: smaller art beside the text */
+  .now-hero {
+    gap: 16px;
+    padding: 16px;
+    border-radius: 18px;
   }
-
-  .home-hero-content {
-    width: 100%;
+  .now-hero-art {
+    flex-basis: 96px;
+    width: 96px;
+    height: 96px;
+    border-radius: 12px;
   }
+  .now-hero-body { flex-basis: 180px; gap: 8px; }
+  .now-hero-title { font-size: 1.35rem; }
+  .now-hero-meta { font-size: 0.88rem; }
+  .now-hero-progress { order: 5; }
+  .now-hero-actions { order: 6; }
 
-  .home-hero-greeting {
-    font-size: 1.45rem;
-  }
+  .home-hero { padding: 22px 20px; }
+  .home-quick-play-btn { width: 100%; }
 
-  .home-quick-play-btn {
-    align-self: flex-start;
-  }
-
-  /* Player bar vertical stack */
+  /* Player bar: track and controls on one row, progress below, tabs last */
   .player-bar {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px));
-    gap: 14px;
-    height: auto;
-    border-top-left-radius: 20px;
-    border-top-right-radius: 20px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "np ctrl"
+      "prog prog"
+      "tabs tabs";
+    gap: 8px 12px;
+    padding: 10px 12px 0;
+    border-radius: 18px 18px 0 0;
   }
-  
-  .player-now-playing { 
-    width: 100%; 
-    flex-direction: row; 
-    text-align: left; 
-    gap: 12px; 
-    align-items: center;
-  }
-  
-  .album-art { 
-    margin: 0; 
-    width: 44px; 
-    height: 44px; 
-    font-size: 0.95rem; 
-  }
-  
-  .track-info {
-    align-items: flex-start;
-  }
-  
-  .player-controls { width: 100%; gap: 10px; }
-
-  .controls-main {
-    gap: 12px;
-  }
-
+  .player-now-playing { grid-area: np; }
+  .player-controls { display: contents; }
+  .controls-main { grid-area: ctrl; gap: 2px; }
   .progress-bar-wrapper {
-    width: 100%;
+    grid-area: prog;
     max-width: none;
-    gap: 10px;
-    padding: 0;
   }
+  .album-art { width: 44px; height: 44px; }
+  .track-mode { display: none; }
+  .ctrl-btn { width: 40px; height: 40px; }
+  .play-btn { width: 44px; height: 44px; }
 
-  .time-current,
-  .time-total {
-    min-width: 32px;
-    font-size: 0.72rem;
-  }
-  
-  /* Hide voice controls to keep it minimal */
+  /* Voice channel controls stay hidden on phones, as in the earlier layout */
   .player-voice-controls { display: none !important; }
 
-  .selection-toolbar,
+  .mobile-tabbar {
+    grid-area: tabs;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0 -12px;
+    padding: 4px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line);
+  }
+  .mobile-tab {
+    min-height: 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 500;
+    cursor: pointer;
+    border-radius: var(--radius);
+  }
+  .mobile-tab svg { width: 22px; height: 22px; }
+  .mobile-tab.active {
+    color: var(--text-main);
+    font-weight: 600;
+  }
+  .mobile-tab.active svg { color: var(--accent); }
+
+  .settings-tabs {
+    display: flex;
+    align-self: stretch;
+  }
+  .settings-tab { flex: 1; padding: 0 10px; }
+
+  .selection-toolbar {
+    border-radius: var(--radius-lg);
+    padding: 10px 12px;
+    flex-wrap: wrap;
+  }
+  .selection-actions {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+
   .playlist-header {
     flex-direction: column;
     align-items: stretch;
   }
-
-  .selection-actions {
-    justify-content: space-between;
-    flex-wrap: wrap;
-  }
-
-  .selection-play-btn,
-  .playlist-header-actions .accent-btn,
-  .playlist-header-actions .ghost-btn {
-    width: 100%;
-    justify-content: center;
-  }
+  .playlist-header-actions > * { flex: 1 1 auto; }
 
   .spotify-account-panel {
     flex-direction: column;
     align-items: stretch;
   }
+  .spotify-account-actions { flex-direction: column; align-items: stretch; }
+  .spotify-account-actions .spotify-import-btn { justify-content: center; }
 
-  .spotify-account-actions {
-    width: 100%;
-    flex-direction: column;
-  }
-
-  .spotify-account-actions .spotify-import-btn,
-  .spotify-account-actions .ghost-btn {
-    width: 100%;
-    justify-content: center;
-  }
-
-  .track-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-    gap: 16px;
-  }
-
-  .playlist-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
-  }
+  .track-grid { grid-template-columns: repeat(auto-fill, minmax(min(148px, 100%), 1fr)); }
+  .playlist-grid { grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); }
 
   .history-row {
     grid-template-columns: 20px 44px minmax(0, 1fr) auto;
     grid-template-areas:
-      "checkbox artwork info info"
-      ". artwork time actions";
-    gap: 8px 12px;
-    padding: 12px 14px;
+      "check art info actions"
+      "check art time actions";
+    gap: 2px 12px;
+    padding: 10px 12px;
   }
+  .history-index { display: none; }
+  .history-row .track-select-checkbox { grid-area: check; }
+  .history-art { grid-area: art; width: 44px; height: 44px; }
+  .history-info { grid-area: info; }
+  .history-time { grid-area: time; font-size: 0.75rem; }
+  .history-actions { grid-area: actions; }
 
-  .history-index {
-    display: none;
+  /* Modals become bottom sheets */
+  .modal-overlay {
+    padding: 0;
+    align-items: flex-end;
   }
-
-  .history-row .track-select-checkbox {
-    grid-area: checkbox;
-    width: 18px;
-    height: 18px;
-    align-self: center;
+  .modal-card {
+    width: 100%;
+    max-height: 90vh;
+    padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    border-radius: 20px 20px 0 0;
   }
-
-  .history-art {
-    grid-area: artwork;
-    width: 44px;
-    height: 44px;
+  .playlist-create-row { flex-direction: column; }
+  .modal-footer {
+    flex-direction: column;
+    align-items: stretch;
   }
-
-  .history-info {
-    grid-area: info;
-  }
-
-  .history-title,
-  .history-meta {
-    display: -webkit-box;
-    overflow: hidden;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-  }
-
-  .history-title {
-    -webkit-line-clamp: 2;
-  }
-
-  .history-meta {
-    -webkit-line-clamp: 1;
-  }
-
-  .history-time {
-    grid-area: time;
-    align-self: center;
-    justify-self: start;
-  }
-
-  .history-actions {
-    grid-area: actions;
-    justify-self: end;
-    opacity: 1;
-  }
+  .modal-footer .ghost-btn,
+  .modal-footer .accent-btn { width: 100%; }
 }
 
-@media (max-width: 390px) {
-  .topbar {
-    padding: 12px;
-    gap: 8px;
-  }
-
-  .mobile-queue-toggle,
-  .mobile-nav-toggle {
-    width: 40px;
-    height: 40px;
-    min-width: 40px;
-  }
-
-  .server-picker-minimal {
-    padding: 6px 10px;
-  }
-
-  .server-picker-minimal select {
-    font-size: 0.82rem;
-  }
-
-  .avatar,
-  .avatar-shell {
-    width: 36px;
-    height: 36px;
-  }
-
-  .scroll-area {
-    padding: 14px 12px calc(24px + env(safe-area-inset-bottom, 0px) + clamp(0px, calc(var(--player-bar-height) - 116px), 76px));
-  }
-
-  .home-hero {
-    padding: 20px 16px;
-  }
-
-  .home-hero-greeting {
-    font-size: 1.25rem;
-  }
-
-  .home-hero-subtitle {
-    font-size: 0.92rem;
-  }
-
-  .home-quick-play-btn {
-    width: 100%;
-    justify-content: center;
-  }
-
-  .player-bar {
-    padding: 12px 12px calc(16px + env(safe-area-inset-bottom, 0px));
-    gap: 12px;
-  }
-
-  .player-now-playing {
-    gap: 10px;
-  }
-
-  .progress-bar-wrapper {
-    gap: 8px;
-  }
-
-  .time-current,
-  .time-total {
-    min-width: 28px;
-    font-size: 0.68rem;
-  }
-
-  .track-grid,
-  .playlist-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .history-row {
-    grid-template-columns: 18px 40px minmax(0, 1fr);
-    grid-template-areas:
-      "checkbox artwork info"
-      ". artwork time"
-      ". . actions";
-  }
-
-  .history-art {
-    width: 40px;
-    height: 40px;
-  }
-
-  .history-actions {
-    justify-self: start;
-  }
+@media (max-width: 400px) {
+  .topbar { padding: 12px 12px 4px; gap: 8px; }
+  .scroll-area { padding: 10px 12px 24px; }
+  .server-picker-minimal { padding: 0 10px; }
+  .server-picker-minimal .server-icon { display: none; }
+  .now-hero-art { flex-basis: 76px; width: 76px; height: 76px; }
+  .now-hero-pill { flex: 1 1 100%; justify-content: center; }
+  .time-current, .time-total { min-width: 30px; font-size: 0.7rem; }
 }
