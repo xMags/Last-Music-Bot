@@ -10,6 +10,27 @@ const BATCH_SIZE = 150;
 const DAILY_MIX_COLORS = ["#3FE0F0", "#8B7BE8", "#FF4F9E", "#F5B971"];
 const MIX_KIND_COLORS = { loop: "#4ADE80", throwback: "#E3A15B", deepcuts: "#C084FC", justadded: "#38BDF8" };
 
+/**
+ * A readable title and subtitle for a YouTube Music chart. The names come from
+ * YouTube per region ("Trending 20 India", "Daily Top Music Videos - India"),
+ * so known patterns are reworded and anything else is shown as it is.
+ */
+export function describeChart(rawTitle) {
+  const name = String(rawTitle ?? "").trim();
+  const trending = name.match(/^Trending\s+\d+\s+(.+)$/i);
+  if (trending) {
+    return { title: `Trending in ${trending[1]}`, subtitle: "Rising fastest on YouTube Music right now" };
+  }
+  const dailyVideos = name.match(/^Daily Top Music Videos\s*[-:]\s*(.+)$/i);
+  if (dailyVideos) {
+    return { title: `Top music videos in ${dailyVideos[1]}`, subtitle: "The most watched today, updated daily" };
+  }
+  if (/worldwide|global/i.test(name)) {
+    return { title: name, subtitle: "The most played songs on the planet this week" };
+  }
+  return { title: name, subtitle: "From the YouTube Music charts" };
+}
+
 /** The accent colour of an auto mix. */
 export function mixColor(mix) {
   if (mix?.kind === "daily") {
@@ -90,10 +111,15 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     return tile;
   }
 
-  /** Up to six tiles: Liked Songs, the top mixes, then recent playlists. */
+  /**
+   * Up to six tiles: Liked Songs, the top mixes, recent playlists, then more
+   * mixes to fill the grid so it never ends on a half-empty row.
+   */
   function renderQuickPicks({ likedTracks, mixes, playlists }) {
     const grid = el("quickPickGrid");
     grid.replaceChildren();
+    const QUICK_PICK_LIMIT = 6;
+    const LEADING_MIXES = 3;
 
     if (likedTracks.length) {
       const likedArt = document.createElement("div");
@@ -107,16 +133,16 @@ export function createHomeExtras({ api, helpers, callbacks }) {
       }));
     }
 
-    for (const mix of mixes.slice(0, 3)) {
-      grid.append(createQuickPick({
-        title: mix.title,
-        subtitle: mix.description || `${mix.tracks.length} songs`,
-        art: createArtTile(mix.tracks.map((track) => helpers.getArtworkUrl(track)), "quick-pick-art"),
-        onPlay: () => playCollection(mix.tracks.map((track) => track.encodedTrack), mix.title),
-      }));
-    }
+    const appendMixPick = (mix) => grid.append(createQuickPick({
+      title: mix.title,
+      subtitle: mix.description || `${mix.tracks.length} songs`,
+      art: createArtTile(mix.tracks.map((track) => helpers.getArtworkUrl(track)), "quick-pick-art"),
+      onPlay: () => playCollection(mix.tracks.map((track) => track.encodedTrack), mix.title),
+    }));
 
-    for (const playlist of playlists.slice(0, 6 - grid.children.length)) {
+    mixes.slice(0, LEADING_MIXES).forEach(appendMixPick);
+
+    for (const playlist of playlists.slice(0, Math.max(0, QUICK_PICK_LIMIT - grid.children.length))) {
       grid.append(createQuickPick({
         title: playlist.name,
         subtitle: playlistSubtitle(playlist),
@@ -133,6 +159,8 @@ export function createHomeExtras({ api, helpers, callbacks }) {
         },
       }));
     }
+
+    mixes.slice(LEADING_MIXES, LEADING_MIXES + Math.max(0, QUICK_PICK_LIMIT - grid.children.length)).forEach(appendMixPick);
 
     // The stylesheet picks columns from the count so rows fill (see .quick-pick-grid).
     grid.dataset.count = String(grid.children.length);
@@ -246,6 +274,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
   }
 
   function createChartShelf(chart) {
+    const { title, subtitle } = describeChart(chart.title);
     const shelf = document.createElement("div");
     shelf.className = "home-shelf home-chart";
     shelf.style.display = "flex";
@@ -253,13 +282,20 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     playAll.type = "button";
     playAll.className = "shelf-see-all";
     playAll.textContent = "See all";
-    playAll.addEventListener("click", () => open(chartCollection(chart.id, chart.title)));
+    playAll.addEventListener("click", () => open(chartCollection(chart.id, title)));
     const carousel = document.createElement("div");
     carousel.className = "shelf-carousel";
     chart.tracks.forEach((track, index) => {
-      carousel.append(helpers.buildShelfCard(track, `#${index + 1}`));
+      const card = helpers.buildShelfCard(track, null);
+      // The rank sits large on the cover instead of as a third line of text.
+      const rank = document.createElement("span");
+      rank.className = "shelf-card-rank";
+      rank.textContent = String(index + 1);
+      rank.setAttribute("aria-label", `Number ${index + 1}`);
+      card.querySelector(".shelf-card-art")?.append(rank);
+      carousel.append(card);
     });
-    shelf.append(createShelfHeader(chart.title, "From the YouTube Music charts", playAll), carousel);
+    shelf.append(createShelfHeader(title, subtitle, playAll), carousel);
     return shelf;
   }
 

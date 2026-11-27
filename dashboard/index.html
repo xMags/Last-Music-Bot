@@ -153,14 +153,16 @@
           <section class="view-section active" id="viewHome">
             <!-- Hero Greeting -->
             <div class="home-hero glass-panel" id="homeHero">
+              <!-- Blurred artwork of the current song (or the first mix) behind the greeting -->
+              <div class="home-hero-backdrop" id="homeHeroBackdrop" aria-hidden="true"></div>
               <div class="home-hero-content">
                 <p class="home-hero-eyebrow" id="homeGreetingTime"><span class="home-hero-time-icon" aria-hidden="true"></span><span id="homeGreetingTimeText">Good evening</span></p>
                 <h1 class="home-hero-greeting" id="homeGreeting">Welcome back</h1>
-                <p class="home-hero-subtitle" id="homeGreetingSubtitle">What do you want to listen to?</p>
+                <p class="home-hero-subtitle" id="homeGreetingSubtitle">What do you want to hear?</p>
               </div>
-              <button class="accent-btn home-quick-play-btn" id="homeQuickPlay" title="Shuffle your top tracks">
+              <button class="accent-btn home-quick-play-btn" id="homeQuickPlay" title="Shuffle your most played and recent songs">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
-                Quick Shuffle
+                Shuffle play
               </button>
             </div>
 
@@ -186,7 +188,7 @@
                   <div class="shelf-header">
                     <div>
                       <h3 class="shelf-title">Your mixes</h3>
-                      <p class="shelf-subtitle">Made from what you play, fresh every day</p>
+                      <p class="shelf-subtitle">New every day, built from what you play</p>
                     </div>
                     <button type="button" class="shelf-see-all" data-see-view="mixes">See all</button>
                   </div>
@@ -216,16 +218,16 @@
                 </div>
               </section>
 
-              <!-- ── New and trending ── -->
+              <!-- ── Trending now ── -->
               <section class="home-tier" data-home-tier aria-labelledby="tierTrending">
-                <h2 class="home-tier-title" id="tierTrending">New and trending</h2>
+                <h2 class="home-tier-title" id="tierTrending">Trending now</h2>
 
                 <!-- YouTube Music charts (loaded separately, one shelf per chart) -->
                 <div id="homeCharts" class="home-charts" data-home-shelf="charts"></div>
 
                 <div class="home-shelf" id="shelfArtists" data-home-shelf="artists">
                   <h3 class="shelf-title">Popular artists</h3>
-                  <p class="shelf-subtitle">Charting right now. Tap one to play their top songs</p>
+                  <p class="shelf-subtitle">On the charts this week. Open one for their top songs</p>
                   <div class="shelf-carousel artist-carousel" id="carouselArtists"></div>
                 </div>
 
@@ -241,9 +243,9 @@
                 </div>
               </section>
 
-              <!-- ── From your library ── -->
+              <!-- ── Your library ── -->
               <section class="home-tier" data-home-tier aria-labelledby="tierLibrary">
-                <h2 class="home-tier-title" id="tierLibrary">From your library</h2>
+                <h2 class="home-tier-title" id="tierLibrary">Your library</h2>
 
                 <div class="home-shelf" id="shelfOnRotation" data-home-shelf="onRotation">
                   <div class="shelf-header">
@@ -259,7 +261,7 @@
                 <div class="home-shelf" id="shelfLiked" data-home-shelf="liked">
                   <div class="shelf-header">
                     <div>
-                      <h3 class="shelf-title">Your liked songs</h3>
+                      <h3 class="shelf-title">Liked songs</h3>
                       <p class="shelf-subtitle" id="likedShelfSubtitle">Everything you've saved</p>
                     </div>
                     <button type="button" class="shelf-see-all" data-see-view="liked">See all</button>
@@ -271,7 +273,7 @@
                   <div class="shelf-header">
                     <div>
                       <h3 class="shelf-title">Recently added</h3>
-                      <p class="shelf-subtitle">New to your library: played, liked or saved</p>
+                      <p class="shelf-subtitle">The latest songs you played, liked or saved</p>
                     </div>
                     <button type="button" class="shelf-see-all" data-see-shelf="recentlyAdded">See all</button>
                   </div>
@@ -285,13 +287,13 @@
 
                 <div class="home-shelf" id="shelfMoods" data-home-shelf="moods">
                   <h3 class="shelf-title">Moods and genres</h3>
-                  <p class="shelf-subtitle">A fresh mix for whatever you're doing</p>
+                  <p class="shelf-subtitle">A mix for whatever you're doing</p>
                   <div class="mood-grid" id="moodGrid"></div>
                 </div>
 
                 <div class="home-shelf" id="shelfGenreCharts" data-home-shelf="genreCharts">
                   <h3 class="shelf-title" id="genreChartsTitle">Charts by genre</h3>
-                  <p class="shelf-subtitle">Weekly charts from YouTube Music for your region</p>
+                  <p class="shelf-subtitle">This week's top songs in each genre</p>
                   <div class="mood-grid" id="genreChartGrid"></div>
                 </div>
               </section>
