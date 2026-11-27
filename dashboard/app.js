@@ -25,6 +25,7 @@ import {
   trackToLibraryPayload,
 } from "./app/shared.js";
 import { createPlaylistsDomain } from "./app/playlists.js";
+import { createYouTubeImport } from "./app/youtubeImport.js";
 
 // ── Boot decision: show login or app ──────────────────────────────────
 function setLoginStatus(message = "", isError = false) {
@@ -1617,6 +1618,19 @@ const {
   bindEvents: bindPlaylistDomainEvents,
   shouldReopenImportAfterCallback,
 } = playlistsDomain;
+
+const youtubeImport = createYouTubeImport({
+  api: { postJson },
+  callbacks: {
+    setPlaylistImportNotice,
+    async afterImport(result) {
+      state.playlistsLoaded = false;
+      await loadPlaylistsView();
+      await openPlaylistDetail(result.playlist.id, result.playlist.name);
+    },
+  },
+});
+youtubeImport.bindEvents();
 
 // ── Event Listeners ────────────────────────────────────────────────────
 // Sidebar navigation

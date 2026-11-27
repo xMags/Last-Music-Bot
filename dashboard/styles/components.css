@@ -616,6 +616,17 @@
 }
 .spotify-import-btn svg { width: 18px; height: 18px; }
 
+.youtube-import-btn {
+  border-color: rgba(255, 107, 122, 0.35);
+  background: rgba(255, 107, 122, 0.08);
+  color: #FFC2C9;
+}
+.youtube-import-btn:hover {
+  background: rgba(255, 107, 122, 0.16);
+  border-color: rgba(255, 107, 122, 0.55);
+}
+.youtube-import-btn svg { width: 18px; height: 18px; }
+
 .spotify-account-panel {
   display: flex;
   align-items: center;
