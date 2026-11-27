@@ -1,4 +1,13 @@
-import { asyncHandler, getRouteParam, settingsSchema, type AppRouteContext } from "../createAppContext";
+import type { GuildChannelsResponse, MusicController } from "../../types";
+import { asyncHandler, getRouteParam, type AppRouteContext } from "../createAppContext";
+import { parseGuildSettingsUpdate } from "../settingsValidation";
+
+/** The server's channels, or none when the controller cannot list them (so every channel is refused). */
+async function listGuildChannels(controller: MusicController, guildId: string): Promise<GuildChannelsResponse> {
+  return controller.getGuildChannels
+    ? controller.getGuildChannels(guildId)
+    : { textChannels: [], voiceChannels: [] };
+}
 
 export function registerGuildRoutes(context: AppRouteContext): void {
   const { app, controller, libraryStore, requireAuth, beginAudit, updateAuditEvent } = context;
@@ -66,7 +75,11 @@ export function registerGuildRoutes(context: AppRouteContext): void {
         return;
       }
 
-      const settings = settingsSchema.parse(request.body);
+      const settings = parseGuildSettingsUpdate(
+        request.body,
+        libraryStore.getGuildSettings(guildId),
+        await listGuildChannels(controller, guildId),
+      );
       updateAuditEvent(request, {
         counts: {
           updatedKeys: Object.keys(settings).length,
@@ -96,7 +109,7 @@ export function registerGuildRoutes(context: AppRouteContext): void {
         return;
       }
 
-      response.json(await (controller as any).getGuildChannels(guildId));
+      response.json(await listGuildChannels(controller, guildId));
     }),
   );
 }

@@ -399,11 +399,14 @@ function createConfig(tempDir: string): RuntimeConfig {
 
 function createDiscordClient(options: {
   guilds?: Array<ReturnType<typeof createGuild>>;
-  textChannels?: Array<{ id: string; send: (payload: unknown) => Promise<unknown> }>;
+  textChannels?: Array<{ id: string; guildId?: string; send: (payload: unknown) => Promise<unknown> }>;
 } = {}) {
   const guilds = options.guilds ?? [createGuild("guild-1")];
   const guildCache = new Map(guilds.map((guild) => [guild.id, guild]));
-  const channelCache = new Map((options.textChannels ?? []).map((channel) => [channel.id, channel]));
+  // Text channels belong to guild-1 unless a test says otherwise.
+  const channelCache = new Map(
+    (options.textChannels ?? []).map((channel) => [channel.id, { guildId: "guild-1", ...channel }]),
+  );
 
   return {
     guilds: {
@@ -467,7 +470,7 @@ describe("PlayerService history attribution", () => {
       play?: Error[];
       pause?: Error[];
     };
-    textChannels?: Array<{ id: string; sent: unknown[]; send: (payload: unknown) => Promise<unknown> }>;
+    textChannels?: Array<{ id: string; guildId?: string; sent: unknown[]; send: (payload: unknown) => Promise<unknown> }>;
     voiceChannelIds?: string[];
     memberVoiceChannelByUserId?: Record<string, string | null>;
     rawSearchResults?: Record<string, any[]>;
@@ -2044,6 +2047,33 @@ describe("PlayerService history attribution", () => {
 
     expect(libraryStore?.getGuildSettings("guild-1").lastBoundTextChannelId).toBe("text-1");
     expect(sent).toHaveLength(1);
+  });
+
+  it("refuses to announce into a stored channel that belongs to another server", async () => {
+    const sent: unknown[] = [];
+    const { service, lavalink } = await createService({
+      guildSettings: {
+        announceTracks: "true",
+        lastBoundTextChannelId: "text-elsewhere",
+      },
+      textChannels: [
+        {
+          id: "text-elsewhere",
+          guildId: "guild-other",
+          sent,
+          async send(payload: unknown) {
+            sent.push(payload);
+            return payload;
+          },
+        },
+      ],
+    });
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice" });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, { encoded: "encoded-track", info: sampleTrackInfo });
+    await delay(850);
+
+    expect(sent).toHaveLength(0);
   });
 
   it("skips announcements when no last-bound text channel is available", async () => {

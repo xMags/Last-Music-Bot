@@ -6,11 +6,16 @@ import {
   likeSchema,
   playlistAddTrackSchema,
   playlistCreateSchema,
-  settingsSchema,
   spotifyPlaylistImportSchema,
   toTrackSummary,
   type AppRouteContext,
 } from "../createAppContext";
+import { parseUserSettingsUpdate } from "../settingsValidation";
+
+// A missing or malformed limit falls back to 50; anything else is kept within 1..200.
+const HISTORY_LIMIT_MAX = 200;
+const historyLimitSchema = z.coerce.number().int().catch(50)
+  .transform((limit) => Math.max(1, Math.min(HISTORY_LIMIT_MAX, limit)));
 
 export function registerLibraryRoutes(context: AppRouteContext): void {
   const {
@@ -63,7 +68,7 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     "/api/history",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const limit = Number.parseInt((request.query.limit as string) || "50", 10);
+      const limit = historyLimitSchema.parse(request.query.limit ?? 50);
       response.json({ tracks: libraryStore.getHistory(request.user!.userId, limit) });
     }),
   );
@@ -211,7 +216,7 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     "/api/settings",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const settings = settingsSchema.parse(request.body);
+      const settings = parseUserSettingsUpdate(request.body, libraryStore.getSettings(request.user!.userId));
       for (const [key, value] of Object.entries(settings)) {
         libraryStore.setSetting(request.user!.userId, key, value);
       }

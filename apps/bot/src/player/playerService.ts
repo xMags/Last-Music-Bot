@@ -67,6 +67,7 @@ import type { SpotifyCatalog, SpotifyCatalogAlbum, SpotifyCatalogTrack } from ".
 import { buildRecommendationTrackKey } from "../store/libraryStore";
 import { PlayerStore } from "../store/playerStore";
 import type { LibraryStore } from "../store/libraryStore";
+import { fetchGuildTextChannel } from "./guildTextChannel";
 import type {
   BatchEnqueueResult,
   HealthResponse,
@@ -2025,11 +2026,8 @@ export class PlayerService implements MusicController {
     if (guildSettings[ANNOUNCE_TRACKS_SETTING_KEY] === "false") return;
 
     try {
-      let channel = this.discordClient.channels.cache.get(boundTextChannelId) ?? null;
-      if (!channel && typeof this.discordClient.channels.fetch === "function") {
-        channel = await this.discordClient.channels.fetch(boundTextChannelId).catch(() => null);
-      }
-      if (!channel || !("send" in channel)) return;
+      const channel = await fetchGuildTextChannel(this.discordClient, boundTextChannelId, guildId);
+      if (!channel) return;
 
         const title = truncateAnnouncementText(track.title, ANNOUNCEMENT_TITLE_MAX_LENGTH);
         const author = truncateAnnouncementText(track.author, ANNOUNCEMENT_AUTHOR_MAX_LENGTH);
@@ -2065,7 +2063,7 @@ export class PlayerService implements MusicController {
           .setStyle(ButtonStyle.Secondary),
       );
 
-      await (channel as any).send({
+      await channel.send({
         embeds: [embed],
         components: [row],
       });
