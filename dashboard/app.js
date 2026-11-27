@@ -45,6 +45,7 @@ import { createServerView } from "./app/serverView.js";
 import { createLyricsPanel } from "./app/lyricsPanel.js";
 import { createAmbientBackdrop } from "./app/ambientBackdrop.js";
 import { createFullPlayer } from "./app/fullPlayer.js";
+import { createPlayerSheets } from "./app/playerSheets.js";
 import { makeActivatable } from "./app/activatable.js";
 
 restoreCachedTheme();
@@ -1349,12 +1350,40 @@ document.querySelectorAll(".panel-tab").forEach((tab) => {
   });
 });
 
-/** Opens the queue drawer on a tab; on phones it slides over the full player. */
-function openQueueDrawer(tab) {
-  showPanelTab(tab);
-  elements.rightSidebar.classList.add("open");
-  elements.queueOverlay.classList.remove("hidden");
-}
+// The phone full player's Queue and Lyrics sheets.
+const playerSheets = createPlayerSheets({
+  controls: { playPause: elements.playPauseButton },
+  helpers: {
+    getArtworkUrl,
+    displayTrack,
+    formatDuration,
+    createArtworkImage,
+    createAmbientBackdrop,
+    createLyricsPanel: (body) => createLyricsPanel({
+      api: { fetchGuildJson },
+      body,
+      callbacks: { seekTo: (positionMs) => seekTo(positionMs) },
+    }),
+  },
+  callbacks: {
+    removeAt: async (index) => {
+      try {
+        await deleteGuildJson(`/api/queue/${index}`);
+      } catch (error) {
+        setErrorBanner(error?.message || "Couldn't remove that song.");
+      }
+      await refreshState();
+    },
+    clearUpcoming: async () => {
+      try {
+        await deleteGuildJson("/api/queue");
+      } catch (error) {
+        setErrorBanner(error?.message || "Couldn't clear the queue.");
+      }
+      await refreshState();
+    },
+  },
+});
 
 // Phone full-screen player. Its buttons forward to the player bar's controls.
 const fullPlayer = createFullPlayer({
@@ -1369,7 +1398,7 @@ const fullPlayer = createFullPlayer({
   helpers: { getArtworkUrl, displayTrack, formatDuration, createArtworkImage, getTrackKey, createAmbientBackdrop },
   callbacks: {
     seekTo: (positionMs) => seekTo(positionMs),
-    openPanel: (tab) => openQueueDrawer(tab),
+    openPanel: (kind) => playerSheets.open(kind),
     openTrackMenu: (anchor, track) => trackMenu.open(anchor, normalizeTrack(track)),
     describeContext: (payload) => {
       const channel = (state.voiceChannels || []).find((item) => item.id === payload?.selectedVoiceChannelId);
@@ -1407,7 +1436,10 @@ miniPlayer.addEventListener("keydown", (event) => {
 });
 PHONE_LAYOUT.addEventListener("change", (event) => {
   syncMiniPlayerRole();
-  if (!event.matches) fullPlayer.close();
+  if (!event.matches) {
+    playerSheets.close();
+    fullPlayer.close();
+  }
 });
 syncMiniPlayerRole();
 
@@ -1418,6 +1450,7 @@ function renderNowPlaying(payload) {
   renderQueueNow(payload);
   renderPlayerExtras(payload);
   fullPlayer.render(payload);
+  playerSheets.render(payload);
 }
 
 async function runPlayerAction(path, body, failureText) {
