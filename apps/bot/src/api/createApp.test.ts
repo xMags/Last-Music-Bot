@@ -1761,11 +1761,14 @@ describe("createApp", () => {
     expect((await save({ theme: "neon" })).status).toBe(400);
     expect((await save({ saveHistory: "yes" })).status).toBe(400);
     expect((await save({ defaultVolume: "-1" })).status).toBe(400);
+    expect((await save({ homeHiddenShelves: "mixes;drop table" })).status).toBe(400);
+    expect((await save({ homeHiddenShelves: "stats,moods" })).status).toBe(200);
+    expect(libraryStore.getSettings("user-a").homeHiddenShelves).toBe("stats,moods");
 
     const accepted = await save({ theme: "amoled", saveHistory: "false", defaultVolume: "40", junk: "x" });
 
     expect(accepted.status).toBe(200);
-    expect(libraryStore.getSettings("user-a")).toEqual({ theme: "amoled", saveHistory: "false", defaultVolume: "40" });
+    expect(libraryStore.getSettings("user-a")).toEqual({ theme: "amoled", saveHistory: "false", defaultVolume: "40", homeHiddenShelves: "stats,moods" });
 
     const history = await request(app)
       .get("/api/history?limit=not-a-number")

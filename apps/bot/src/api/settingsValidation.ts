@@ -24,6 +24,10 @@ const userSettingsSchema = z.object({
   saveHistory: booleanSetting.optional(),
   defaultVolume: volumeSetting.optional(),
   theme: z.enum(["dark", "midnight", "amoled"], { message: "Theme must be dark, midnight or amoled." }).optional(),
+  // Home shelves the user turned off, as a comma-separated list of shelf keys.
+  homeHiddenShelves: z.string()
+    .regex(/^(?:[a-zA-Z]{1,32}(?:,[a-zA-Z]{1,32}){0,39})?$/, "Hidden shelves must be a list of shelf names.")
+    .optional(),
 });
 
 const guildSettingsSchema = z.object({
