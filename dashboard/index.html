@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=23" />
+    <link rel="stylesheet" href="/styles.css?v=24" />
   </head>
   <body>
 
@@ -193,13 +193,20 @@
 
             <!-- Home Shelves Container (hidden during search) -->
             <div id="homeShelvesContainer">
+              <!-- First visit: nothing played or liked yet -->
+              <section class="home-welcome hidden" id="homeWelcome" aria-labelledby="homeWelcomeTitle">
+                <h2 id="homeWelcomeTitle">Welcome to Last Music</h2>
+                <p>Search for any song above, or start with a mood or chart below. Your mixes, stats and favourites fill in as you listen.</p>
+                <button type="button" class="accent-btn" id="homeWelcomeExplore">Browse moods and charts</button>
+              </section>
+
               <!-- Quick picks: one tap plays a whole collection -->
-              <section class="quick-picks hidden" id="quickPicks" aria-label="Quick picks">
+              <section class="quick-picks hidden" id="quickPicks" aria-label="Quick picks" data-home-shelf="quickPicks">
                 <div class="quick-pick-grid" id="quickPickGrid"></div>
               </section>
 
               <!-- This week's listening -->
-              <section class="home-stats hidden" id="homeStats" aria-label="Your week in music">
+              <section class="home-stats hidden" id="homeStats" aria-label="Your week in music" data-home-shelf="stats">
                 <div class="home-stat">
                   <span class="home-stat-value" id="statPlays">0</span>
                   <span class="home-stat-label">plays this week</span>
@@ -218,54 +225,98 @@
                 </div>
               </section>
 
-              <!-- Your Mixes -->
-              <div class="home-shelf" id="shelfMixes">
-                <h3 class="shelf-title">Your mixes</h3>
-                <p class="shelf-subtitle">Made from the artists you play most</p>
-                <div class="shelf-carousel" id="carouselMixes"></div>
-              </div>
+              <!-- ── For you ── -->
+              <section class="home-tier" data-home-tier aria-labelledby="tierForYou">
+                <h2 class="home-tier-title" id="tierForYou">For you</h2>
 
-              <!-- Jump Back In Shelf -->
-              <div class="home-shelf" id="shelfJumpBackIn">
-                <h3 class="shelf-title">Jump Back In</h3>
-                <p class="shelf-subtitle">Continue where you left off</p>
-                <div class="shelf-carousel" id="carouselJumpBackIn"></div>
-              </div>
-
-              <!-- On Heavy Rotation Shelf -->
-              <div class="home-shelf" id="shelfOnRotation">
-                <h3 class="shelf-title">On Heavy Rotation</h3>
-                <p class="shelf-subtitle">Your most played this month</p>
-                <div class="shelf-carousel" id="carouselOnRotation"></div>
-              </div>
-
-              <!-- YouTube Music charts (loaded separately, one shelf per chart) -->
-              <div id="homeCharts" class="home-charts"></div>
-
-              <!-- Recently Liked Shelf -->
-              <div class="home-shelf" id="shelfRecentlyLiked">
-                <h3 class="shelf-title">Recently liked</h3>
-                <p class="shelf-subtitle">Songs you saved lately</p>
-                <div class="shelf-carousel" id="carouselRecentlyLiked"></div>
-              </div>
-
-              <!-- Rediscover Your Favorites Shelf -->
-              <div class="home-shelf" id="shelfRediscover">
-                <h3 class="shelf-title">Rediscover Your Favorites</h3>
-                <p class="shelf-subtitle">Liked tracks you haven't heard in a while</p>
-                <div class="shelf-carousel" id="carouselRediscover"></div>
-              </div>
-
-              <!-- Server Trending Shelf (separate section) -->
-              <div class="home-shelf home-shelf-social" id="shelfTrending">
-                <div class="shelf-social-badge">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                  Server Activity
+                <div class="home-shelf" id="shelfMixes" data-home-shelf="mixes">
+                  <h3 class="shelf-title">Your mixes</h3>
+                  <p class="shelf-subtitle">Made from the artists you play most</p>
+                  <div class="shelf-carousel" id="carouselMixes"></div>
                 </div>
-                <h3 class="shelf-title">Trending in Your Server</h3>
-                <p class="shelf-subtitle">See what others are vibing to</p>
-                <div class="shelf-carousel" id="carouselTrending"></div>
-              </div>
+
+                <div class="home-shelf" id="shelfJumpBackIn" data-home-shelf="jumpBackIn">
+                  <div class="shelf-header">
+                    <div>
+                      <h3 class="shelf-title">Listen again</h3>
+                      <p class="shelf-subtitle">Pick up where you left off</p>
+                    </div>
+                    <button type="button" class="shelf-see-all" data-see-view="history">See all</button>
+                  </div>
+                  <div class="shelf-carousel" id="carouselJumpBackIn"></div>
+                </div>
+
+                <div class="home-shelf" id="shelfRediscover" data-home-shelf="rediscover">
+                  <h3 class="shelf-title">Rediscover your favourites</h3>
+                  <p class="shelf-subtitle">Liked songs you haven't heard in a while</p>
+                  <div class="shelf-carousel" id="carouselRediscover"></div>
+                </div>
+              </section>
+
+              <!-- ── New and trending ── -->
+              <section class="home-tier" data-home-tier aria-labelledby="tierTrending">
+                <h2 class="home-tier-title" id="tierTrending">New and trending</h2>
+
+                <!-- YouTube Music charts (loaded separately, one shelf per chart) -->
+                <div id="homeCharts" class="home-charts" data-home-shelf="charts"></div>
+
+                <div class="home-shelf" id="shelfArtists" data-home-shelf="artists">
+                  <h3 class="shelf-title">Popular artists</h3>
+                  <p class="shelf-subtitle">Charting right now. Tap one to play their top songs</p>
+                  <div class="shelf-carousel artist-carousel" id="carouselArtists"></div>
+                </div>
+
+                <div class="home-shelf home-shelf-social" id="shelfTrending" data-home-shelf="trending">
+                  <h3 class="shelf-title">Trending in your server</h3>
+                  <p class="shelf-subtitle">What people here are playing this week</p>
+                  <div class="shelf-carousel" id="carouselTrending"></div>
+                </div>
+              </section>
+
+              <!-- ── From your library ── -->
+              <section class="home-tier" data-home-tier aria-labelledby="tierLibrary">
+                <h2 class="home-tier-title" id="tierLibrary">From your library</h2>
+
+                <div class="home-shelf" id="shelfOnRotation" data-home-shelf="onRotation">
+                  <h3 class="shelf-title">Most played</h3>
+                  <p class="shelf-subtitle">Your top songs this month</p>
+                  <div class="shelf-carousel" id="carouselOnRotation"></div>
+                </div>
+
+                <div class="home-shelf" id="shelfLiked" data-home-shelf="liked">
+                  <div class="shelf-header">
+                    <div>
+                      <h3 class="shelf-title">Your liked songs</h3>
+                      <p class="shelf-subtitle" id="likedShelfSubtitle">Everything you've saved</p>
+                    </div>
+                    <button type="button" class="shelf-see-all" data-see-view="liked">See all</button>
+                  </div>
+                  <div class="shelf-carousel" id="carouselLiked"></div>
+                </div>
+
+                <div class="home-shelf" id="shelfRecentlyLiked" data-home-shelf="recentlyLiked">
+                  <h3 class="shelf-title">Recently added</h3>
+                  <p class="shelf-subtitle">Songs you saved lately</p>
+                  <div class="shelf-carousel" id="carouselRecentlyLiked"></div>
+                </div>
+              </section>
+
+              <!-- ── Explore ── -->
+              <section class="home-tier" data-home-tier aria-labelledby="tierExplore" id="homeExplore">
+                <h2 class="home-tier-title" id="tierExplore">Explore</h2>
+
+                <div class="home-shelf" id="shelfMoods" data-home-shelf="moods">
+                  <h3 class="shelf-title">Moods and genres</h3>
+                  <p class="shelf-subtitle">A fresh mix for whatever you're doing</p>
+                  <div class="mood-grid" id="moodGrid"></div>
+                </div>
+
+                <div class="home-shelf" id="shelfGenreCharts" data-home-shelf="genreCharts">
+                  <h3 class="shelf-title" id="genreChartsTitle">Charts by genre</h3>
+                  <p class="shelf-subtitle">Weekly charts from YouTube Music for your region</p>
+                  <div class="mood-grid" id="genreChartGrid"></div>
+                </div>
+              </section>
             </div>
 
             <!-- Search Results (shown after search) -->
@@ -433,6 +484,17 @@
 
                 </div>
 
+                <div class="setting-card-item glass-panel setting-card-wide">
+                  <div class="setting-card-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg>
+                  </div>
+                  <div class="setting-card-body">
+                    <span class="setting-card-label" id="homeShelfTogglesLabel">Home sections</span>
+                    <span class="settings-toggle-desc">Choose what Home shows. Sections with nothing in them stay hidden anyway.</span>
+                    <div class="home-shelf-toggles" id="homeShelfToggles" role="group" aria-labelledby="homeShelfTogglesLabel"></div>
+                  </div>
+                </div>
+
                 <button class="accent-btn settings-save-btn" id="saveUserSettingsBtn">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 18px; height: 18px;"><polyline points="20 6 9 17 4 12"></polyline></svg>
                   Save User Settings
@@ -555,6 +617,15 @@
 
       <!-- Right Sidebar Queue -->
       <aside class="right-sidebar glass-panel" id="rightSidebar">
+        <!-- Now playing, large -->
+        <section class="queue-now hidden" id="queueNow" aria-label="Now playing">
+          <div class="queue-now-art" id="queueNowArt"></div>
+          <div class="queue-now-info">
+            <span class="queue-now-label" id="queueNowLabel">Now playing</span>
+            <h3 class="queue-now-title" id="queueNowTitle"></h3>
+            <p class="queue-now-meta" id="queueNowMeta"></p>
+          </div>
+        </section>
         <div class="sidebar-header">
           <h2>Up next</h2>
           <button type="button" class="sidebar-action-btn" id="clearQueueButton" title="Clear upcoming queue">
@@ -832,6 +903,6 @@
       </li>
     </template>
 
-    <script type="module" src="/app.js?v=28"></script>
+    <script type="module" src="/app.js?v=29"></script>
   </body>
 </html>

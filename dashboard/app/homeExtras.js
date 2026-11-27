@@ -191,31 +191,195 @@ export function createHomeExtras({ api, helpers, callbacks }) {
   /** Charts load on their own so a slow YouTube never holds up the rest of Home. */
   async function loadCharts() {
     const container = el("homeCharts");
+    let data = null;
     try {
-      const data = await api.fetchJson("/api/home/charts");
-      const charts = Array.isArray(data?.charts) ? data.charts : [];
-      container.replaceChildren(...charts.map((chart) => {
-        const shelf = document.createElement("div");
-        shelf.className = "home-shelf home-chart";
-        shelf.style.display = "flex";
-        const title = document.createElement("h3");
-        title.className = "shelf-title";
-        title.textContent = chart.title;
-        const subtitle = document.createElement("p");
-        subtitle.className = "shelf-subtitle";
-        subtitle.textContent = "From the YouTube Music charts";
-        const carousel = document.createElement("div");
-        carousel.className = "shelf-carousel";
-        chart.tracks.forEach((track, index) => {
-          carousel.append(helpers.buildShelfCard(track, `#${index + 1}`));
-        });
-        shelf.append(title, subtitle, carousel);
-        return shelf;
-      }));
+      data = await api.fetchJson("/api/home/charts");
     } catch {
-      container.replaceChildren();
+      data = null;
+    }
+    const charts = Array.isArray(data?.charts) ? data.charts : [];
+    container.replaceChildren(...charts.map(createChartShelf));
+    renderArtists(Array.isArray(data?.artists) ? data.artists : []);
+    renderGenreCharts(Array.isArray(data?.genreCharts) ? data.genreCharts : []);
+    updateTiers();
+  }
+
+  function createShelfHeader(titleText, subtitleText, action) {
+    const header = document.createElement("div");
+    header.className = "shelf-header";
+    const text = document.createElement("div");
+    const title = document.createElement("h3");
+    title.className = "shelf-title";
+    title.textContent = titleText;
+    const subtitle = document.createElement("p");
+    subtitle.className = "shelf-subtitle";
+    subtitle.textContent = subtitleText;
+    text.append(title, subtitle);
+    header.append(text);
+    if (action) header.append(action);
+    return header;
+  }
+
+  function createChartShelf(chart) {
+    const shelf = document.createElement("div");
+    shelf.className = "home-shelf home-chart";
+    shelf.style.display = "flex";
+    const playAll = document.createElement("button");
+    playAll.type = "button";
+    playAll.className = "shelf-see-all";
+    playAll.textContent = "Play all";
+    playAll.addEventListener("click", () => playChart(chart.id, chart.title));
+    const carousel = document.createElement("div");
+    carousel.className = "shelf-carousel";
+    chart.tracks.forEach((track, index) => {
+      carousel.append(helpers.buildShelfCard(track, `#${index + 1}`));
+    });
+    shelf.append(createShelfHeader(chart.title, "From the YouTube Music charts", playAll), carousel);
+    return shelf;
+  }
+
+  async function playFetched(path, label) {
+    try {
+      const data = await api.fetchJson(path);
+      await playCollection((data?.tracks ?? []).map((track) => track.encodedTrack), label);
+    } catch (error) {
+      callbacks.showError(error?.message || `Couldn't load ${label}.`);
     }
   }
 
-  return { renderQuickPicks, renderStats, renderMixes, renderRecentlyLiked, loadCharts };
+  function playChart(id, title) {
+    return playFetched(`/api/home/charts/${encodeURIComponent(id)}/tracks`, title);
+  }
+
+  function renderArtists(artists) {
+    const shelf = el("shelfArtists");
+    const carousel = el("carouselArtists");
+    carousel.replaceChildren(...artists.map((artist) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "artist-card";
+      card.setAttribute("aria-label", `Play top songs by ${artist.name}`);
+      const art = document.createElement("span");
+      art.className = "artist-card-art";
+      if (artist.artworkUrl) {
+        art.append(helpers.createArtworkImage(artist.artworkUrl, ""));
+      } else {
+        art.textContent = artist.name.slice(0, 1).toUpperCase();
+      }
+      const name = document.createElement("span");
+      name.className = "artist-card-name";
+      name.textContent = artist.name;
+      card.append(art, name);
+      card.addEventListener("click", () => playFetched(`/api/home/artist-mix?name=${encodeURIComponent(artist.name)}`, artist.name));
+      return card;
+    }));
+    shelf.style.display = artists.length ? "flex" : "none";
+  }
+
+  function createTile({ title, color, onPlay, ariaLabel }) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "mood-tile";
+    tile.style.setProperty("--tile-color", color);
+    tile.setAttribute("aria-label", ariaLabel);
+    const name = document.createElement("span");
+    name.className = "mood-tile-name";
+    name.textContent = title;
+    const play = document.createElement("span");
+    play.className = "mood-tile-play";
+    play.setAttribute("aria-hidden", "true");
+    play.innerHTML = PLAY_ICON;
+    tile.append(name, play);
+    tile.addEventListener("click", onPlay);
+    return tile;
+  }
+
+  async function loadMoods() {
+    let moods = [];
+    try {
+      const data = await api.fetchJson("/api/home/moods");
+      moods = Array.isArray(data?.moods) ? data.moods : [];
+    } catch {
+      moods = [];
+    }
+    el("moodGrid").replaceChildren(...moods.map((mood) => createTile({
+      title: mood.title,
+      color: mood.color,
+      ariaLabel: `Play a ${mood.title} mix`,
+      onPlay: () => playFetched(`/api/home/moods/${encodeURIComponent(mood.id)}/tracks`, `${mood.title} mix`),
+    })));
+    el("shelfMoods").style.display = moods.length ? "flex" : "none";
+    updateTiers();
+  }
+
+  const GENRE_COLORS = ["#123A4A", "#4A1E36", "#1E3A2E", "#3A2E12", "#2A1E4A", "#1E2A4A", "#401818", "#2E2E14"];
+
+  function renderGenreCharts(tiles) {
+    el("genreChartGrid").replaceChildren(...tiles.map((tile, index) => createTile({
+      title: tile.title.replace(/^Top Weekly (Videos|Songs)\s*/i, "") || tile.title,
+      color: GENRE_COLORS[index % GENRE_COLORS.length],
+      ariaLabel: `Play the ${tile.title} chart`,
+      onPlay: () => playChart(tile.id, tile.title),
+    })));
+    el("shelfGenreCharts").style.display = tiles.length ? "flex" : "none";
+  }
+
+  function renderLiked(likedTracks) {
+    const shelf = el("shelfLiked");
+    const items = likedTracks.slice(0, 15);
+    el("carouselLiked").replaceChildren(...items.map((item) => helpers.buildShelfCard(item.track, null)));
+    el("likedShelfSubtitle").textContent = `${likedTracks.length} song${likedTracks.length === 1 ? "" : "s"} you've saved`;
+    shelf.style.display = items.length ? "flex" : "none";
+  }
+
+  function renderWelcome(isNewListener) {
+    el("homeWelcome").classList.toggle("hidden", !isNewListener);
+  }
+
+  // Showing and hiding shelves, from the user's Home sections setting.
+  let hiddenShelves = new Set();
+
+  function setHiddenShelves(keys) {
+    hiddenShelves = new Set(keys);
+    document.querySelectorAll("[data-home-shelf]").forEach((node) => {
+      node.classList.toggle("user-hidden", hiddenShelves.has(node.dataset.homeShelf));
+    });
+    updateTiers();
+  }
+
+  /** A group heading shows only while one of its shelves has something to show. */
+  function updateTiers() {
+    document.querySelectorAll("[data-home-tier]").forEach((tier) => {
+      const visible = [...tier.querySelectorAll(":scope > [data-home-shelf]")].some((shelf) => {
+        if (shelf.classList.contains("user-hidden")) return false;
+        if (shelf.id === "homeCharts") return shelf.children.length > 0;
+        return shelf.style.display === "flex";
+      });
+      tier.classList.toggle("hidden", !visible);
+    });
+  }
+
+  function bindEvents() {
+    document.querySelectorAll(".shelf-see-all[data-see-view]").forEach((button) => {
+      button.addEventListener("click", () => callbacks.openView(button.dataset.seeView));
+    });
+    el("homeWelcomeExplore")?.addEventListener("click", () => {
+      el("homeExplore")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  return {
+    renderQuickPicks,
+    renderStats,
+    renderMixes,
+    renderRecentlyLiked,
+    renderLiked,
+    renderWelcome,
+    loadCharts,
+    loadMoods,
+    setHiddenShelves,
+    getHiddenShelves: () => [...hiddenShelves],
+    updateTiers,
+    bindEvents,
+  };
 }
