@@ -1174,6 +1174,33 @@ describe("PlayerService history attribution", () => {
     expect(state.lastError).toBe("A song couldn't be played, so it was skipped.");
   });
 
+  it("keeps the skipped notice for the replacement song only", async () => {
+    const { service, lavalink } = await createService();
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+    await service.enqueue("encoded-manual-2", undefined, { userId: "user-b", username: "Bob", avatar: null });
+    await service.enqueue("encoded-manual-3", undefined, { userId: "user-b", username: "Bob", avatar: null });
+
+    const failed = createRawTrack("encoded-track");
+    lavalink.manager.emit("trackError", { guildId: "guild-1" }, failed, { exception: { message: "load failed" } });
+    lavalink.manager.emit("queueEnd", { guildId: "guild-1" }, failed, { reason: "loadFailed" });
+    await delay(0);
+
+    // The replacement starting keeps the notice.
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-manual-2"));
+    await delay(0);
+    expect((await service.getState()).lastError).toBe("A song couldn't be played, so it was skipped.");
+
+    // The song after it clears the notice.
+    lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, createRawTrack("encoded-manual-2"), { reason: "finished" });
+    await delay(0);
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-manual-3"));
+    await delay(0);
+    expect((await service.getState()).lastError).toBeNull();
+  });
+
   it("stops after five songs in a row fail and keeps the rest of the queue", async () => {
     const { service, lavalink } = await createService();
 
