@@ -33,6 +33,12 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     }
   }
 
+  function playlistSubtitle(playlist) {
+    const count = Number(playlist.track_count);
+    if (!Number.isFinite(count)) return "Playlist";
+    return `Playlist · ${count} song${count === 1 ? "" : "s"}`;
+  }
+
   function createArtTile(urls, className) {
     const art = document.createElement("div");
     art.className = className;
@@ -101,8 +107,10 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     for (const playlist of playlists.slice(0, 6 - grid.children.length)) {
       grid.append(createQuickPick({
         title: playlist.name,
-        subtitle: "Playlist",
-        art: Object.assign(document.createElement("div"), { className: "quick-pick-art is-playlist" }),
+        subtitle: playlistSubtitle(playlist),
+        art: Array.isArray(playlist.artwork_urls) && playlist.artwork_urls.length
+          ? createArtTile(playlist.artwork_urls.map((url) => helpers.getArtworkUrl({ artworkUrl: url })), "quick-pick-art")
+          : Object.assign(document.createElement("div"), { className: "quick-pick-art is-playlist" }),
         onPlay: async () => {
           try {
             const data = await api.fetchJson(`/api/playlists/${playlist.id}/tracks`);
@@ -114,6 +122,8 @@ export function createHomeExtras({ api, helpers, callbacks }) {
       }));
     }
 
+    // The stylesheet picks columns from the count so rows fill (see .quick-pick-grid).
+    grid.dataset.count = String(grid.children.length);
     el("quickPicks").classList.toggle("hidden", grid.children.length === 0);
   }
 
@@ -228,28 +238,32 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     return playFetched(`/api/home/charts/${encodeURIComponent(id)}/tracks`, title);
   }
 
+  /** A round artist card that plays that artist's top songs. */
+  function createArtistCard(artist) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "artist-card";
+    card.setAttribute("aria-label", `Play top songs by ${artist.name}`);
+    const art = document.createElement("span");
+    art.className = "artist-card-art";
+    const artworkUrl = helpers.getArtworkUrl({ artworkUrl: artist.artworkUrl });
+    if (artworkUrl) {
+      art.append(helpers.createArtworkImage(artworkUrl, ""));
+    } else {
+      art.textContent = artist.name.slice(0, 1).toUpperCase();
+    }
+    const name = document.createElement("span");
+    name.className = "artist-card-name";
+    name.textContent = artist.name;
+    card.append(art, name);
+    card.addEventListener("click", () => playFetched(`/api/home/artist-mix?name=${encodeURIComponent(artist.name)}`, artist.name));
+    return card;
+  }
+
   function renderArtists(artists) {
     const shelf = el("shelfArtists");
     const carousel = el("carouselArtists");
-    carousel.replaceChildren(...artists.map((artist) => {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "artist-card";
-      card.setAttribute("aria-label", `Play top songs by ${artist.name}`);
-      const art = document.createElement("span");
-      art.className = "artist-card-art";
-      if (artist.artworkUrl) {
-        art.append(helpers.createArtworkImage(artist.artworkUrl, ""));
-      } else {
-        art.textContent = artist.name.slice(0, 1).toUpperCase();
-      }
-      const name = document.createElement("span");
-      name.className = "artist-card-name";
-      name.textContent = artist.name;
-      card.append(art, name);
-      card.addEventListener("click", () => playFetched(`/api/home/artist-mix?name=${encodeURIComponent(artist.name)}`, artist.name));
-      return card;
-    }));
+    carousel.replaceChildren(...artists.map(createArtistCard));
     shelf.style.display = artists.length ? "flex" : "none";
   }
 
@@ -346,6 +360,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
   }
 
   return {
+    createArtistCard,
     renderQuickPicks,
     renderMixes,
     renderRecentlyLiked,

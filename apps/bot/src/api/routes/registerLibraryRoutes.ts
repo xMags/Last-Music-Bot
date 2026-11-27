@@ -81,7 +81,15 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     "/api/playlists",
     requireAuth,
     asyncHandler(async (request, response) => {
-      response.json({ playlists: libraryStore.getPlaylists(request.user!.userId) });
+      const userId = request.user!.userId;
+      const covers = libraryStore.getPlaylistCovers(userId);
+      response.json({
+        playlists: libraryStore.getPlaylists(userId).map((playlist) => ({
+          ...playlist,
+          track_count: covers.get(playlist.id)?.trackCount ?? 0,
+          artwork_urls: covers.get(playlist.id)?.artworkUrls ?? [],
+        })),
+      });
     }),
   );
 

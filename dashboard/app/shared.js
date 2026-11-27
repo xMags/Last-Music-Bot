@@ -184,11 +184,60 @@ export function displayTitle(title) {
   return cleaned || original;
 }
 
+// "T-Series and 2 more": YouTube's credit for an upload with several artists,
+// often led by the record label rather than a singer.
+const MULTI_CREDIT = /\s+and\s+\d+\s+more$/i;
+// Right-hand parts of "A - B" that describe a version, not an artist.
+const VERSION_WORDS = /\b(?:version|remix|mix|edit|from|live|lo-?fi|slowed|reverb|cover|acoustic|unplugged|reprise|sped up|instrumental)\b/i;
+
+/**
+ * The title and artist to show for a track. Only multi-credit uploads are
+ * rewritten: "Shakira, Burna Boy - Dai Dai" by "Shakira and 2 more" shows as
+ * "Dai Dai" by "Shakira, Burna Boy", and "Song - Singer" by "Label and 2 more"
+ * shows the singer instead of the label. Everything else is only cleaned.
+ */
+export function displayTrack(track) {
+  const title = displayTitle(track?.title);
+  const author = displayArtist(track?.author);
+  if (!MULTI_CREDIT.test(author)) return { title, artist: author };
+
+  const split = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (!split) return { title, artist: author };
+  const [, left, right] = split;
+  const lead = author.replace(MULTI_CREDIT, "").trim().toLowerCase();
+
+  if (lead && left.toLowerCase().includes(lead)) {
+    return { title: right, artist: left };
+  }
+  if (!VERSION_WORDS.test(right) && !right.includes(" - ")) {
+    return { title: left, artist: right };
+  }
+  return { title, artist: author };
+}
+
 /** "Artist - Topic" and "ArtistVEVO" channels, shown as the artist. */
 export function displayArtist(author) {
   const original = String(author || "").trim();
   const cleaned = original.replace(/\s+-\s+topic$/i, "").replace(/vevo$/i, "").trim();
   return cleaned || original;
+}
+
+/**
+ * History entries, newest first, with back-to-back plays of the same song
+ * folded into one entry: the newest play's time and a `playCount`.
+ */
+export function collapseRepeatedPlays(entries) {
+  const collapsed = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!entry?.track) continue;
+    const previous = collapsed[collapsed.length - 1];
+    if (previous && getTrackKey(previous.track) === getTrackKey(entry.track)) {
+      previous.playCount += 1;
+      continue;
+    }
+    collapsed.push({ ...entry, playCount: 1 });
+  }
+  return collapsed;
 }
 
 export function createEmptyState(message, styleText = "") {

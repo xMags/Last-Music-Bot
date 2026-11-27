@@ -183,6 +183,7 @@ type ControllerCall = {
   encodedTracks?: string[];
   voiceChannelId?: string;
   index?: number;
+  to?: number;
   actor?: QueueActor;
 };
 
@@ -448,6 +449,10 @@ function createController(
     },
     async moveQueueItemUp(index, guildId) {
       calls.push({ method: "moveQueueItemUp", guildId, index });
+      return makeState();
+    },
+    async moveQueueItem(from, to, encodedTrack, guildId) {
+      calls.push({ method: "moveQueueItem", guildId, index: from, to, encodedTrack });
       return makeState();
     },
     async removeQueueItem(index, guildId) {
@@ -957,6 +962,16 @@ describe("createApp", () => {
       .post("/api/queue/5/move-down?guildId=guild-2")
       .set("Origin", TEST_WEB_URL)
       .set("Cookie", cookie);
+    const moveQueueItemResponse = await request(app)
+      .post("/api/queue/6/move?guildId=guild-2")
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", cookie)
+      .send({ to: 1, encodedTrack: "encoded-6" });
+    const badMoveResponse = await request(app)
+      .post("/api/queue/6/move?guildId=guild-2")
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", cookie)
+      .send({ to: -1 });
 
     expect(stateResponse.status).toBe(200);
     expect(connectResponse.status).toBe(200);
@@ -968,6 +983,8 @@ describe("createApp", () => {
     expect(removeQueueItemResponse.status).toBe(200);
     expect(moveQueueItemUpResponse.status).toBe(200);
     expect(moveQueueItemDownResponse.status).toBe(200);
+    expect(moveQueueItemResponse.status).toBe(200);
+    expect(badMoveResponse.status).toBe(400);
     expect(controllerCalls).toEqual([
       { method: "getState", guildId: "guild-2" },
       { method: "connect", guildId: "guild-2", voiceChannelId: "voice-2" },
@@ -979,6 +996,7 @@ describe("createApp", () => {
       { method: "removeQueueItem", guildId: "guild-2", index: 3 },
       { method: "moveQueueItemUp", guildId: "guild-2", index: 4 },
       { method: "moveQueueItemDown", guildId: "guild-2", index: 5 },
+      { method: "moveQueueItem", guildId: "guild-2", index: 6, to: 1, encodedTrack: "encoded-6" },
     ]);
   });
 

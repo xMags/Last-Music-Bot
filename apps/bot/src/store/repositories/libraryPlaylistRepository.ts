@@ -10,6 +10,8 @@ import type {
 } from "../libraryStore";
 import type { TrackSummary } from "../../types";
 
+export type PlaylistCovers = { trackCount: number; artworkUrls: string[] };
+
 export class LibraryPlaylistRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -17,6 +19,49 @@ export class LibraryPlaylistRepository {
     return this.db
       .prepare("SELECT * FROM playlists WHERE user_id = ? ORDER BY created_at DESC")
       .all(userId) as PlaylistRow[];
+  }
+
+  /**
+   * Song count and up to `maxCovers` different covers (in playlist order) for
+   * each of the user's playlists, for cover collages. One query per kind,
+   * whatever the number of playlists.
+   */
+  getPlaylistCovers(userId: string, maxCovers = 4): Map<number, PlaylistCovers> {
+    const covers = new Map<number, PlaylistCovers>();
+    const counts = this.db
+      .prepare(`
+        SELECT i.playlist_id AS playlistId, COUNT(*) AS trackCount
+        FROM playlist_items i
+        INNER JOIN playlists p ON p.id = i.playlist_id
+        WHERE p.user_id = ?
+        GROUP BY i.playlist_id
+      `)
+      .all(userId) as Array<{ playlistId: number; trackCount: number }>;
+    for (const row of counts) {
+      covers.set(Number(row.playlistId), { trackCount: Number(row.trackCount), artworkUrls: [] });
+    }
+
+    // A few spare rows per playlist, so repeated covers can be skipped.
+    const artwork = this.db
+      .prepare(`
+        SELECT playlistId, artworkUrl FROM (
+          SELECT i.playlist_id AS playlistId,
+                 i.artwork_url AS artworkUrl,
+                 ROW_NUMBER() OVER (PARTITION BY i.playlist_id ORDER BY i.ordinal, i.id) AS position
+          FROM playlist_items i
+          INNER JOIN playlists p ON p.id = i.playlist_id
+          WHERE p.user_id = ? AND i.artwork_url IS NOT NULL AND i.artwork_url <> ''
+        )
+        WHERE position <= ?
+        ORDER BY playlistId, position
+      `)
+      .all(userId, maxCovers * 3) as Array<{ playlistId: number; artworkUrl: string }>;
+    for (const row of artwork) {
+      const entry = covers.get(Number(row.playlistId));
+      if (!entry || entry.artworkUrls.length >= maxCovers || entry.artworkUrls.includes(row.artworkUrl)) continue;
+      entry.artworkUrls.push(row.artworkUrl);
+    }
+    return covers;
   }
 
   getPlaylist(userId: string, playlistId: number): PlaylistRow | null {

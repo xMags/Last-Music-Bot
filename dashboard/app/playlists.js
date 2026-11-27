@@ -102,7 +102,7 @@ export function createPlaylistsDomain({
   function openPlaylistPicker(track) {
     state.playlistPickerTrack = helpers.normalizeTrack(track);
     elements.playlistPickerTitle.textContent = "Add to playlist";
-    elements.playlistPickerTrackMeta.textContent = `${track.title} • ${track.author}`;
+    elements.playlistPickerTrackMeta.textContent = `${helpers.displayTrack(track).title} • ${helpers.displayTrack(track).artist}`;
     elements.playlistPickerCreateForm.reset();
     renderPlaylistPickerList();
     setPlaylistPickerStatus("");
@@ -385,7 +385,15 @@ export function createPlaylistsDomain({
           </div>
         `;
         card.querySelector(".playlist-card-name").textContent = playlist.name;
-        card.querySelector(".playlist-card-meta").textContent = `Created ${helpers.timeAgo(playlist.created_at)}`;
+        card.querySelector(".playlist-card-name").title = playlist.name;
+        const songCount = Number(playlist.track_count) || 0;
+        card.querySelector(".playlist-card-meta").textContent = `${songCount} song${songCount === 1 ? "" : "s"}`;
+        card.querySelector(".playlist-card-meta").title = `Created ${helpers.timeAgo(playlist.created_at)}`;
+        const cover = helpers.createCoverArt(playlist.artwork_urls, "playlist-card-art");
+        if (cover) {
+          card.classList.add("has-cover");
+          card.prepend(cover);
+        }
 
         card.addEventListener("click", (event) => {
           if (event.target.closest(".playlist-delete-btn")) return;
@@ -469,9 +477,9 @@ export function createPlaylistsDomain({
           row.insertBefore(createMusicNotePlaceholder("history-art", 24), row.querySelector(".history-info"));
         }
 
-        row.querySelector(".history-title").textContent = helpers.displayTitle(item.track.title);
+        row.querySelector(".history-title").textContent = helpers.displayTrack(item.track).title;
         row.querySelector(".history-title").title = item.track.title;
-        row.querySelector(".history-meta").textContent = `${helpers.displayArtist(item.track.author)} • ${helpers.formatDuration(item.track.durationMs)}`;
+        row.querySelector(".history-meta").textContent = `${helpers.displayTrack(item.track).artist} • ${helpers.formatDuration(item.track.durationMs)}`;
         row.querySelector(".history-time").textContent = helpers.timeAgo(item.addedAt);
 
         const likeButton = row.querySelector(".like-action-btn");

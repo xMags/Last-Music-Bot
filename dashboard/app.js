@@ -13,9 +13,11 @@ import { chunkTracksForQueueSelection, mergeQueueBatchResults } from "./app/queu
 import {
   POLL_INTERVAL_MS,
   buildDiscordAvatarUrl,
+  collapseRepeatedPlays,
   createEmptyState,
   displayArtist,
   displayTitle,
+  displayTrack,
   formatDuration,
   getInitials,
   getArtworkUrl,
@@ -31,6 +33,10 @@ import { createYouTubeImport } from "./app/youtubeImport.js";
 import { applyTheme, restoreCachedTheme } from "./app/theme.js";
 import { createTrackMenu } from "./app/trackMenu.js";
 import { createHomeExtras } from "./app/homeExtras.js";
+import { createQueueDrag } from "./app/queueDrag.js";
+import { installKeyboardShortcuts } from "./app/keyboardShortcuts.js";
+import { createSearchSuggest } from "./app/searchSuggest.js";
+import { installCarouselArrows } from "./app/carouselArrows.js";
 
 restoreCachedTheme();
 
@@ -172,6 +178,27 @@ function createMusicNotePlaceholder(className, size = 24) {
     </svg>
   `;
   return placeholder;
+}
+
+/**
+ * A playlist cover from its songs' artwork: a 2x2 collage with four or more
+ * different covers, otherwise the first one. Null when there is no usable cover.
+ */
+function createCoverArt(urls, className) {
+  const safe = (Array.isArray(urls) ? urls : [])
+    .map((url) => getArtworkUrl({ artworkUrl: url }))
+    .filter(Boolean)
+    .slice(0, 4);
+  if (!safe.length) return null;
+  const art = document.createElement("div");
+  art.className = className;
+  if (safe.length === 4) {
+    art.classList.add("is-mosaic");
+    for (const url of safe) art.append(createArtworkImage(url, ""));
+  } else {
+    art.append(createArtworkImage(safe[0], ""));
+  }
+  return art;
 }
 
 function createArtworkImage(url, className, loading = "lazy", useCrossOrigin = true) {
@@ -455,7 +482,7 @@ function buildTrackRow(track, actionHandler) {
   const artContainer = fragment.querySelector(".track-card-art");
   const trackKey = getTrackKey(track);
 
-  title.textContent = displayTitle(track.title);
+  title.textContent = displayTrack(track).title;
   title.title = track.title;
 
   const artworkUrl = getArtworkUrl(track);
@@ -467,7 +494,7 @@ function buildTrackRow(track, actionHandler) {
     artContainer.prepend(createArtworkImage(artworkUrl, "track-card-art-image"));
   }
 
-  const metaText = [track.author, formatDuration(track.durationMs)]
+  const metaText = [displayTrack(track).artist, formatDuration(track.durationMs)]
     .filter(Boolean)
     .join(" • ");
   meta.textContent = metaText;
@@ -542,11 +569,11 @@ function buildShelfCard(track, badge) {
   }
 
   const title = card.querySelector(".shelf-card-title");
-  title.textContent = displayTitle(track.title);
+  title.textContent = displayTrack(track).title;
   title.title = track.title;
 
   const meta = card.querySelector(".shelf-card-meta");
-  meta.textContent = displayArtist(track.author);
+  meta.textContent = displayTrack(track).artist;
   meta.title = track.author;
 
   if (badge) {
@@ -617,6 +644,7 @@ async function loadHomeView({ keepSearch = false } = {}) {
     // Clear search input and results when returning to Home
     if (elements.searchInput) elements.searchInput.value = "";
     if (elements.searchFeedback) elements.searchFeedback.textContent = "";
+    renderSearchArtists([]);
     renderSearchResults([]);
   }
 
@@ -711,6 +739,15 @@ async function quickShufflePlay() {
 }
 
 // ── Render Functions ───────────────────────────────────────────────────
+function renderSearchArtists(artists) {
+  const block = document.getElementById("searchArtistsBlock");
+  const row = document.getElementById("searchArtists");
+  if (!block || !row) return;
+  const list = Array.isArray(artists) ? artists.filter((artist) => typeof artist?.name === "string" && artist.name) : [];
+  row.replaceChildren(...list.map((artist) => homeExtras.createArtistCard(artist)));
+  block.classList.toggle("hidden", list.length === 0);
+}
+
 function renderSearchResults(results, query = "") {
   elements.searchResults.replaceChildren();
   if (!results.length) {
@@ -782,7 +819,7 @@ function renderQueue(queue) {
     }
 
     const title = item.querySelector(".queue-track-title");
-    title.textContent = displayTitle(track.title);
+    title.textContent = displayTrack(track).title;
     title.title = track.title;
 
     if (isAutoplay) {
@@ -793,7 +830,7 @@ function renderQueue(queue) {
     }
 
     const meta = item.querySelector(".queue-track-meta");
-    meta.textContent = `${displayArtist(track.author)} • ${formatDuration(track.durationMs)}${isAutoplay ? autoplayReasons : ""}`;
+    meta.textContent = `${displayTrack(track).artist} • ${formatDuration(track.durationMs)}${isAutoplay ? autoplayReasons : ""}`;
     meta.title = track.requestedByUsername ? `${track.author} · Added by ${track.requestedByUsername}` : track.author;
 
     if (!showRequesters) {
@@ -837,7 +874,18 @@ function renderQueue(queue) {
     moveDownButton.title = isAutoplay ? "Autoplay tracks reorder automatically" : "Move Down";
     moveDownButton.disabled = isAutoplay;
 
-    item.querySelector(".delete-btn").dataset.index = String(index);
+    const songName = displayTrack(track).title;
+    moveUpButton.setAttribute("aria-label", `Move ${songName} up`);
+    moveDownButton.setAttribute("aria-label", `Move ${songName} down`);
+    const deleteButton = item.querySelector(".delete-btn");
+    deleteButton.dataset.index = String(index);
+    deleteButton.setAttribute("aria-label", `Remove ${songName} from the queue`);
+
+    // Drag and drop (queueDrag.js); autoplay picks stay where they are.
+    item.dataset.index = String(index);
+    item.dataset.encodedTrack = track.encodedTrack;
+    item.dataset.draggableRow = String(!isAutoplay);
+    item.draggable = !isAutoplay;
     elements.queueList.append(item);
   });
 }
@@ -969,9 +1017,9 @@ function renderState(payload) {
 
   // ── Track Info ──
   if (payload.current) {
-    if (elements.currentTitle) { elements.currentTitle.textContent = displayTitle(payload.current.title); elements.currentTitle.title = payload.current.title; }
+    if (elements.currentTitle) { elements.currentTitle.textContent = displayTrack(payload.current).title; elements.currentTitle.title = payload.current.title; }
     if (elements.currentMeta) {
-      elements.currentMeta.textContent = `${displayArtist(payload.current.author)} • ${formatDuration(payload.current.durationMs)}`;
+      elements.currentMeta.textContent = `${displayTrack(payload.current).artist} • ${formatDuration(payload.current.durationMs)}`;
     }
     if (elements.timeTotal) elements.timeTotal.textContent = formatDuration(payload.current.durationMs);
     if (elements.timeCurrent) elements.timeCurrent.textContent = formatDuration(payload.currentPositionMs);
@@ -1107,9 +1155,9 @@ function renderQueueNow(payload) {
 
   const isPlaying = payload.playing && !payload.paused;
   queueNow.label.textContent = !payload.connected ? "Loaded" : isPlaying ? "Now playing" : "Paused";
-  queueNow.title.textContent = displayTitle(current.title);
+  queueNow.title.textContent = displayTrack(current).title;
   queueNow.title.title = current.title;
-  queueNow.meta.textContent = [displayArtist(current.author), current.requestedByUsername ? `Added by ${current.requestedByUsername}` : ""]
+  queueNow.meta.textContent = [displayTrack(current).artist, current.requestedByUsername ? `Added by ${current.requestedByUsername}` : ""]
     .filter(Boolean)
     .join(" · ");
 
@@ -1238,6 +1286,19 @@ playerExtras.progress.addEventListener("keydown", (event) => {
   void seekTo(now + step);
 });
 
+installKeyboardShortcuts({
+  buttons: {
+    playPause: document.getElementById("playPauseButton"),
+    next: document.getElementById("skipButton"),
+    previous: playerExtras.previous,
+  },
+  seekBy: (deltaMs) => {
+    if (!playerExtras.progress.classList.contains("is-seekable")) return;
+    const now = Number(playerExtras.progress.getAttribute("aria-valuenow") || 0) * 1000;
+    void seekTo(now + deltaMs);
+  },
+});
+
 // ── Liked Music View ───────────────────────────────────────────────────
 async function loadLikedView() {
   try {
@@ -1257,7 +1318,7 @@ async function loadHistoryView() {
 
   try {
     const data = await fetchJson("/api/history");
-    const tracks = data.tracks;
+    const tracks = collapseRepeatedPlays(data.tracks);
 
     if (!tracks.length) {
       historyList.append(createEmptyState("No listening history yet. Start playing some music!"));
@@ -1297,10 +1358,13 @@ async function loadHistoryView() {
         row.insertBefore(createMusicNotePlaceholder("history-art", 24), row.querySelector(".history-info"));
       }
 
-      row.querySelector(".history-title").textContent = displayTitle(item.track.title);
+      row.querySelector(".history-title").textContent = displayTrack(item.track).title;
       row.querySelector(".history-title").title = item.track.title;
-      row.querySelector(".history-meta").textContent = `${displayArtist(item.track.author)} • ${formatDuration(item.track.durationMs)}`;
-      row.querySelector(".history-time").textContent = timeAgo(item.playedAt);
+      row.querySelector(".history-meta").textContent = `${displayTrack(item.track).artist} • ${formatDuration(item.track.durationMs)}`;
+      row.querySelector(".history-time").textContent = item.playCount > 1
+        ? `${timeAgo(item.playedAt)} · ${item.playCount}×`
+        : timeAgo(item.playedAt);
+      if (item.playCount > 1) row.querySelector(".history-time").title = `Played ${item.playCount} times in a row`;
 
       const likeButton = row.querySelector(".like-action-btn");
       likeButton.classList.toggle("liked", state.likedTrackIds.has(trackKey));
@@ -1591,6 +1655,18 @@ function switchView(viewName, { keepSearch = false } = {}) {
 }
 
 // ── Refresh ────────────────────────────────────────────────────────────
+createQueueDrag({
+  list: elements.queueList,
+  moveTrack: async (from, to, encodedTrack) => {
+    try {
+      await postGuildJson(`/api/queue/${from}/move`, { to, encodedTrack });
+    } catch (error) {
+      setErrorBanner(error?.message || "Couldn't move that song.");
+    }
+    await refreshState();
+  },
+});
+
 async function refreshState() {
   try {
     const healthPayload = await fetchJson("/api/health");
@@ -1768,6 +1844,7 @@ const playlistsDomain = createPlaylistsDomain({
   helpers: {
     displayArtist,
     displayTitle,
+    displayTrack,
     createEmptyState,
     formatDuration,
     getArtworkUrl,
@@ -1775,6 +1852,7 @@ const playlistsDomain = createPlaylistsDomain({
     normalizeTrack,
     timeAgo,
     trackToLibraryPayload,
+    createCoverArt,
     createTrackMoreButton: (track, host) => trackMenu.createMoreButton(track, host),
   },
   callbacks: {
@@ -1844,10 +1922,34 @@ document.getElementById("logoutBtn").addEventListener("click", logout);
 bindPlaylistDomainEvents();
 
 // Search
+installCarouselArrows(document.getElementById("homeShelvesContainer"));
+
+const searchSuggest = createSearchSuggest({
+  form: elements.searchForm,
+  input: elements.searchInput,
+  // Song titles and artists from the user's liked songs and recent plays.
+  loadLibraryTerms: async () => {
+    const [liked, history] = await Promise.all([
+      ensureLikedLibraryLoaded().catch(() => []),
+      fetchJson("/api/history").then((data) => data?.tracks ?? []).catch(() => []),
+    ]);
+    const tracks = [...(liked ?? []).map((item) => item.track ?? item), ...history.map((item) => item.track)];
+    const terms = new Set();
+    for (const track of tracks) {
+      if (!track) continue;
+      const shown = displayTrack(track);
+      if (shown.title) terms.add(shown.title);
+      if (shown.artist) terms.add(shown.artist);
+    }
+    return [...terms];
+  },
+});
+
 elements.searchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const query = elements.searchInput.value.trim();
   if (!query) { setFeedback("Enter a search query first.", true); return; }
+  searchSuggest.remember(query);
 
   // Switch to home view if not already
   if (state.currentView !== "home") switchView("home", { keepSearch: true });
@@ -1863,10 +1965,12 @@ elements.searchForm.addEventListener("submit", async (event) => {
   const resultsTitle = elements.searchResultsSection?.querySelector(".section-title");
   if (resultsTitle) resultsTitle.textContent = `Results for “${query}”`;
   setFeedback("");
+  renderSearchArtists([]);
   elements.searchResults.replaceChildren(createEmptyState("Searching…", "grid-column: 1 / -1;"));
   try {
     const payload = await fetchJson(`/api/search?q=${encodeURIComponent(query)}`);
     state.searchResults = payload.results;
+    renderSearchArtists(payload.artists);
     renderSearchResults(payload.results, query);
     setFeedback(payload.results.length ? `${payload.results.length} song${payload.results.length === 1 ? "" : "s"}` : "");
   } catch (error) {
