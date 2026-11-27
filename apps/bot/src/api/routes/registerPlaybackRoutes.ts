@@ -11,6 +11,7 @@ import {
   type AppRouteContext,
 } from "../createAppContext";
 import { AutoMixService } from "../../library/autoMixService";
+import { LyricsService } from "../../lyrics/lyricsService";
 import { topSearchArtists } from "../../youtube/searchArtists";
 import { HOME_MOODS } from "../../youtube/youtubeDiscoveryService";
 
@@ -44,6 +45,7 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
   } = context;
   // Daily auto mixes; Deep Cuts uses YouTube Music artist songs when available.
   const autoMixes = new AutoMixService(libraryStore, options.youtubeDiscovery ?? null, options.logger);
+  const lyrics = options.lyrics ?? new LyricsService(options.logger);
 
   app.get(
     "/api/health",
@@ -59,6 +61,23 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     requireGuildReadAccess,
     asyncHandler(async (request, response) => {
       response.json(await controller.getState(getEffectiveGuildId(request)));
+    }),
+  );
+
+  // Lyrics for the song playing in the selected server. The dashboard asks once per song.
+  app.get(
+    "/api/lyrics",
+    requireAuth,
+    requireGuildReadAccess,
+    limitSearchRequests,
+    asyncHandler(async (request, response) => {
+      const state = await controller.getState(getEffectiveGuildId(request));
+      const current = state.current;
+      if (!current) {
+        response.json({ trackKey: null, lyrics: null });
+        return;
+      }
+      response.json({ trackKey: current.identifier || current.encodedTrack, lyrics: await lyrics.getLyrics(current) });
     }),
   );
 

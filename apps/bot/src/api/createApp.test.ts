@@ -1893,6 +1893,37 @@ describe("createApp", () => {
     ]);
   });
 
+  it("returns lyrics for the song playing in the selected server", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+    const playing = {
+      encodedTrack: "encoded-now", identifier: "now", title: "Song Now", author: "Mira Sol",
+      durationMs: 200_000, uri: null, artworkUrl: null, sourceName: "youtube", isStream: false,
+    };
+    const base = createController([], { sharedGuildsByUserId: { "user-a": [{ id: "guild" }] } });
+    const lyrics = { getLyrics: vi.fn(async () => ({ source: "lrclib" as const, synced: [{ timeMs: 1000, text: "Hello" }], plain: "Hello", instrumental: false })) };
+    const app = createApp({
+      controller: { ...base, getState: async (guildId?: string) => ({ ...(await base.getState(guildId)), current: playing }) },
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      lyrics,
+      logger: createLogger(),
+    });
+
+    const response = await request(app).get("/api/lyrics?guildId=guild").set("Cookie", sessionCookie("user-a", "Alice"));
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      trackKey: "now",
+      lyrics: { source: "lrclib", synced: [{ timeMs: 1000, text: "Hello" }], plain: "Hello", instrumental: false },
+    });
+    expect(lyrics.getLyrics).toHaveBeenCalledWith(expect.objectContaining({ identifier: "now" }));
+  });
+
   it("returns mixes and recently liked songs on Home, and charts when configured", async () => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
     libraryStore = new LibraryStore(path.join(tempDir, "library.db"));

@@ -77,3 +77,17 @@ describe("collapseRepeatedPlays", () => {
     expect(collapseRepeatedPlays([null, { playedAt: "x" }])).toEqual([]);
   });
 });
+
+describe("activeLineIndex", () => {
+  const lines = [{ timeMs: 0 }, { timeMs: 5_000 }, { timeMs: 9_000 }, { timeMs: 9_000 }, { timeMs: 20_000 }];
+
+  it("picks the last line that has started", async () => {
+    const { activeLineIndex } = await import("../../../../dashboard/app/lyricsPanel.js");
+    expect(activeLineIndex(lines, -1)).toBe(-1);
+    expect(activeLineIndex(lines, 0)).toBe(0);
+    expect(activeLineIndex(lines, 4_999)).toBe(0);
+    expect(activeLineIndex(lines, 9_000)).toBe(3);
+    expect(activeLineIndex(lines, 60_000)).toBe(4);
+    expect(activeLineIndex([], 1_000)).toBe(-1);
+  });
+});
