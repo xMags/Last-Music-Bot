@@ -224,7 +224,7 @@
   .mobile-tabbar {
     grid-area: tabs;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     margin: 0 -12px;
     padding: 4px 8px calc(8px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--line);
@@ -245,10 +245,20 @@
     border-radius: var(--radius);
   }
   .mobile-tab svg { width: 22px; height: 22px; }
+  /* The active tab's icon sits on a soft pill. */
+  .mobile-tab-icon {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 30px;
+    border-radius: 999px;
+    transition: background 0.18s ease;
+  }
   .mobile-tab.active {
     color: var(--text-main);
-    font-weight: 600;
+    font-weight: 700;
   }
+  .mobile-tab.active .mobile-tab-icon { background: var(--accent-soft); }
   .mobile-tab.active svg { color: var(--accent); }
 
   .settings-tabs {
