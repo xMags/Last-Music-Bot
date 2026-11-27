@@ -138,6 +138,7 @@ const elements = {
   searchResults: document.getElementById("searchResults"),
   searchResultsSection: document.getElementById("searchResultsSection"),
   serverSelect: document.getElementById("serverSelect"),
+  spotifyAccountPanel: document.getElementById("spotifyAccountPanel"),
   spotifyAccountMessage: document.getElementById("spotifyAccountMessage"),
   spotifyConnectButton: document.getElementById("spotifyConnectBtn"),
   spotifyDisconnectButton: document.getElementById("spotifyDisconnectBtn"),

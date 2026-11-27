@@ -898,7 +898,7 @@
         <div class="modal-header">
           <div>
             <h2 class="modal-title" id="spotifyImportTitle">Import Spotify Playlist</h2>
-            <p class="modal-subtitle">Paste a Spotify playlist URL to create or update a linked local playlist. Public playlists rely on Spotify exposing them to app credentials, while Spotify login unlocks playlists you own or collaborate on.</p>
+            <p class="modal-subtitle">Paste a Spotify playlist URL to create a playlist here, or update one you imported before.</p>
           </div>
           <button type="button" class="modal-close-btn" id="spotifyImportClose" aria-label="Close Spotify import">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -906,10 +906,10 @@
         </div>
 
         <form class="modal-body" id="spotifyImportForm">
-          <div class="spotify-account-panel glass-panel">
+          <div class="spotify-account-panel glass-panel hidden" id="spotifyAccountPanel">
             <div class="spotify-account-copy">
               <span class="playlist-picker-label">Spotify Login</span>
-              <p class="spotify-account-message" id="spotifyAccountMessage">Public playlists can work without login when Spotify exposes them to app credentials. Connect Spotify for playlists you own or collaborate on.</p>
+              <p class="spotify-account-message" id="spotifyAccountMessage">Public playlists import without login. Connect Spotify to import private playlists you own or collaborate on.</p>
             </div>
             <div class="spotify-account-actions">
               <button type="button" class="spotify-import-btn" id="spotifyConnectBtn">

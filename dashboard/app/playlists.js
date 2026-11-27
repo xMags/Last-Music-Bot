@@ -131,14 +131,16 @@ export function createPlaylistsDomain({
     const spotifyConnected = Boolean(state.spotifyStatus?.connected);
     const connectedAt = state.spotifyStatus?.account?.connectedAt;
 
-    if (!spotifyConfigured) {
-      elements.spotifyAccountMessage.textContent = "Spotify login is not configured on this host yet. Public playlist import can only use playlists that Spotify exposes to app credentials.";
-    } else if (spotifyConnected) {
+    // Without Spotify app credentials there is no login to offer, and public
+    // playlists import without one, so the whole login panel is hidden.
+    elements.spotifyAccountPanel.classList.toggle("hidden", !spotifyConfigured);
+
+    if (spotifyConnected) {
       elements.spotifyAccountMessage.textContent = connectedAt
-        ? `Spotify is connected. Imports can use playlists you own or collaborate on. Public playlists still depend on what Spotify exposes. Linked ${helpers.timeAgo(connectedAt)}.`
-        : "Spotify is connected. Imports can use playlists you own or collaborate on, while public playlists still depend on Spotify exposure.";
+        ? `Spotify is connected, so private playlists you own or collaborate on can be imported too. Linked ${helpers.timeAgo(connectedAt)}.`
+        : "Spotify is connected, so private playlists you own or collaborate on can be imported too.";
     } else {
-      elements.spotifyAccountMessage.textContent = "Public playlists can work without login when Spotify exposes them to app credentials. Connect Spotify for playlists you own or collaborate on.";
+      elements.spotifyAccountMessage.textContent = "Public playlists import without login. Connect Spotify to import private playlists you own or collaborate on.";
     }
 
     elements.spotifyConnectButton.classList.toggle("hidden", spotifyConnected);
@@ -278,6 +280,7 @@ export function createPlaylistsDomain({
     try {
       await refreshSpotifyStatus();
     } catch (error) {
+      elements.spotifyAccountPanel.classList.remove("hidden");
       elements.spotifyAccountMessage.textContent = error.message || "Failed to load Spotify login status.";
     } finally {
       setSpotifyAccountBusy(false);
