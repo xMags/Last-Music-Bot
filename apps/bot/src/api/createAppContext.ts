@@ -106,14 +106,28 @@ declare global {
   }
 }
 
+/**
+ * An absolute http(s) URL. Zod's `.url()` also accepts `javascript:`, `file:`
+ * and other schemes, which must never reach an <img src> or a link, so the
+ * protocol is checked explicitly.
+ */
+const webUrlSchema = z.string().trim().max(4_096).refine((value) => {
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}, "Must be an http or https URL.");
+
 export const trackSummarySchema = z.object({
   encodedTrack: z.string().min(1),
   identifier: z.string().trim().min(1).nullable().optional(),
   title: z.string().min(1),
   author: z.string().min(1),
   durationMs: z.coerce.number().int().nonnegative().default(0),
-  uri: z.string().trim().url().nullable().optional().or(z.literal("").transform(() => null)),
-  artworkUrl: z.string().trim().nullable().optional().or(z.literal("").transform(() => null)),
+  uri: webUrlSchema.nullable().optional().or(z.literal("").transform(() => null)),
+  artworkUrl: webUrlSchema.nullable().optional().or(z.literal("").transform(() => null)),
   sourceName: z.string().trim().nullable().optional().or(z.literal("").transform(() => null)),
   isStream: z.coerce.boolean().default(false),
   queueSource: z.enum(["manual", "autoplay"]).nullable().optional(),
@@ -129,7 +143,6 @@ export const playlistCreateSchema = z.object({
 export const spotifyPlaylistImportSchema = z.object({
   url: z.string().trim().url(),
 });
-export const settingsSchema = z.record(z.string().min(1), z.string());
 export const connectSchema = z.object({
   voiceChannelId: z.string().trim().min(1),
 });
@@ -251,16 +264,10 @@ function resolveClientIp(request: Request, proxyMode: RuntimeConfig["proxyMode"]
     }
   }
 
-  const forwarded = getHeaderValue(request, "x-forwarded-for");
-  if (forwarded) {
-    for (const value of forwarded.split(",")) {
-      const normalized = normalizeIp(value);
-      if (normalized) {
-        return normalized;
-      }
-    }
-  }
-
+  // X-Forwarded-For is an ordinary header any client can set, so it is not
+  // parsed here. `request.ip` already honours it to exactly the depth the
+  // "trust proxy" setting allows (off unless a proxy mode is configured), and
+  // otherwise falls back to the socket peer.
   return normalizeIp(request.ip) ?? normalizeIp(request.socket.remoteAddress) ?? null;
 }
 

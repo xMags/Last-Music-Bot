@@ -1674,6 +1674,121 @@ describe("createApp", () => {
     expect(controllerCalls).toEqual([{ method: "skip", guildId: "guild-2" }]);
   });
 
+  it("validates server settings and refuses channels from another server", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+
+    const app = createApp({
+      controller: {
+        ...createController([], {
+          sharedGuildsByUserId: { "user-a": [{ id: "guild-2", name: "Guild Two", isAdmin: true }] },
+        }),
+        async getGuildChannels() {
+          return {
+            textChannels: [{ id: "111", name: "general" }],
+            voiceChannels: [{ id: "222", name: "Lounge" }],
+          };
+        },
+      },
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      logger: createLogger(),
+    });
+
+    const save = (body: Record<string, string>) => request(app)
+      .post("/api/guilds/guild-2/settings")
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", sessionCookie("user-a", "Alice"))
+      .send(body);
+
+    expect((await save({ defaultVolume: "150" })).status).toBe(400);
+    expect((await save({ announceTracks: "maybe" })).status).toBe(400);
+    expect((await save({ defaultTextChannelId: "999" })).status).toBe(400);
+    expect((await save({ defaultVoiceChannelId: "111" })).status).toBe(400);
+
+    const accepted = await save({
+      defaultTextChannelId: "111",
+      defaultVoiceChannelId: "222",
+      announceTracks: "false",
+      defaultVolume: "65",
+      somethingElse: "ignored",
+    });
+
+    expect(accepted.status).toBe(200);
+    expect(libraryStore.getGuildSettings("guild-2")).toEqual({
+      defaultTextChannelId: "111",
+      defaultVoiceChannelId: "222",
+      announceTracks: "false",
+      defaultVolume: "65",
+    });
+  });
+
+  it("validates user settings and stores only known keys", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+
+    const app = createApp({
+      controller: createController([]),
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      logger: createLogger(),
+    });
+
+    const save = (body: Record<string, string>) => request(app)
+      .post("/api/settings")
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", sessionCookie("user-a", "Alice"))
+      .send(body);
+
+    expect((await save({ theme: "neon" })).status).toBe(400);
+    expect((await save({ saveHistory: "yes" })).status).toBe(400);
+    expect((await save({ defaultVolume: "-1" })).status).toBe(400);
+
+    const accepted = await save({ theme: "amoled", saveHistory: "false", defaultVolume: "40", junk: "x" });
+
+    expect(accepted.status).toBe(200);
+    expect(libraryStore.getSettings("user-a")).toEqual({ theme: "amoled", saveHistory: "false", defaultVolume: "40" });
+
+    const history = await request(app)
+      .get("/api/history?limit=not-a-number")
+      .set("Cookie", sessionCookie("user-a", "Alice"));
+    expect(history.status).toBe(200);
+  });
+
+  it("refuses track links and artwork that are not http or https", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+
+    const app = createApp({
+      controller: createController([]),
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      logger: createLogger(),
+    });
+
+    const like = (overrides: Record<string, string>) => request(app)
+      .post("/api/liked")
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", sessionCookie("user-a", "Alice"))
+      .send({ encodedTrack: "encoded", title: "Song", author: "Artist", ...overrides });
+
+    expect((await like({ artworkUrl: "javascript:alert(1)" })).status).toBe(400);
+    expect((await like({ uri: "file:///etc/passwd" })).status).toBe(400);
+    expect((await like({ artworkUrl: "https://i.ytimg.com/vi/x/hq.jpg" })).status).toBe(200);
+  });
+
   it("blocks non-admin connect attempts to a voice channel the user is not currently in", async () => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
     libraryStore = new LibraryStore(path.join(tempDir, "library.db"));

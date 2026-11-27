@@ -3,6 +3,9 @@ import { Client, GatewayIntentBits } from "discord.js";
 export function createDiscordClient(): Client {
   return new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+    // Song titles and names come from outside the bot, so no message the bot
+    // sends may ping @everyone, a role, or a user.
+    allowedMentions: { parse: [], repliedUser: false },
   });
 }
 

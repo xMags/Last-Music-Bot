@@ -135,4 +135,11 @@ export interface MusicController {
   moveQueueItemDown(index: number, guildId?: string): Promise<PlayerStateResponse>;
   setBoundTextChannelId(channelId: string, guildId?: string): Promise<void>;
   getSharedGuilds(userId: string): Promise<GuildInfo[]>;
+  /** Text and voice channels the bot can see in a server, sorted by name. */
+  getGuildChannels?(guildId: string): Promise<GuildChannelsResponse>;
 }
+
+export type GuildChannelsResponse = {
+  textChannels: Array<{ id: string; name: string }>;
+  voiceChannels: Array<{ id: string; name: string }>;
+};
