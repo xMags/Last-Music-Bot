@@ -149,9 +149,7 @@
 
   .view-section { gap: 24px; }
 
-
   .home-hero { padding: 22px 20px; }
-
 
   .quick-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .quick-pick { min-height: 52px; gap: 10px; padding-right: 8px; }
@@ -167,7 +165,6 @@
   .artist-card-art { width: 92px; height: 92px; }
   .home-welcome { padding: 20px; }
   .home-welcome h2 { font-size: 1.3rem; }
-  .home-shelf-toggles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-quick-play-btn { width: 100%; }
 
   /* Player bar: track and controls on one row, progress below, tabs last */
