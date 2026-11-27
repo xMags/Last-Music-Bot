@@ -154,6 +154,11 @@ export class YouTubeMusicMatcher {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** True when a track already is a YouTube Music song, so it needs no lookup. */
+  isSong(track: TrackSummary): boolean {
+    return !track.isStream && isYouTubeMusicCover(track.artworkUrl);
+  }
+
   /** The cached answer for a track, without searching: a match, null for "none", or undefined if unknown. */
   peek(track: TrackSummary): TrackSummary | null | undefined {
     const cached = track.identifier ? this.cache.get(track.identifier) : undefined;

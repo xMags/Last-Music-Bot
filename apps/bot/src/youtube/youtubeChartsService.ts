@@ -37,11 +37,15 @@ export type ChartShelf = {
 export type ChartTile = { id: string; title: string };
 export type PopularArtist = { name: string; artworkUrl: string | null };
 
-/** YouTube Music covers for chart entries (see YouTubeMusicMatcher). */
-type CoverSource = {
-  peek(track: TrackSummary): TrackSummary | null | undefined;
+/** Turns chart videos into YouTube Music songs (see YouTubeMusicMatcher). */
+type SongSource = {
+  /** True when a track already is a YouTube Music song. */
+  isSong(track: TrackSummary): boolean;
   find(track: TrackSummary): Promise<TrackSummary | null>;
 };
+
+/** YouTube Music lookups running at once when a chart is converted. */
+const SONG_LOOKUP_CONCURRENCY = 8;
 
 type LavalinkSearchService = {
   searchRaw(query: string, guildId?: string | null, source?: string): Promise<unknown>;
@@ -107,7 +111,6 @@ export class YouTubeChartsService {
   private readonly cache = new Map<string, { loadedAt: number; tracks: TrackSummary[] }>();
   /** One load per playlist at a time; concurrent page loads share it. */
   private readonly inFlight = new Map<string, Promise<TrackSummary[] | null>>();
-  private coverLookupRunning = false;
 
   constructor(
     private readonly lavalink: LavalinkSearchService,
@@ -115,7 +118,7 @@ export class YouTubeChartsService {
     private readonly log: Logger,
     private readonly directory: DirectorySource = { getDirectory: async () => EMPTY_DIRECTORY },
     private readonly now: () => number = Date.now,
-    private readonly covers: CoverSource | null = null,
+    private readonly songs: SongSource | null = null,
   ) {}
 
   /** The chart shelves Home shows, in configured order, without duplicates. */
@@ -126,35 +129,39 @@ export class YouTubeChartsService {
       return tracks?.length ? { id: chart.playlistId, title: chart.title, tracks: tracks.slice(0, SHELF_LENGTH) } : null;
     }));
     const shelves = loaded.filter((shelf): shelf is ChartShelf => shelf !== null);
-    this.lookUpCovers(shelves.flatMap((shelf) => shelf.tracks));
-    return shelves.map((shelf) => ({ ...shelf, tracks: shelf.tracks.map((track) => this.withCover(track)) }));
-  }
-
-  /** A chart entry shown with its YouTube Music cover, once that is known. */
-  private withCover(track: TrackSummary): TrackSummary {
-    const match = this.covers?.peek(track);
-    return match?.artworkUrl ? { ...track, artworkUrl: match.artworkUrl } : track;
+    const songs = await Promise.all(shelves.map(async (shelf) => ({ ...shelf, tracks: await this.toMusicSongs(shelf.tracks) })));
+    return songs.filter((shelf) => shelf.tracks.length > 0);
   }
 
   /**
-   * Finds YouTube Music covers for chart entries in the background, one at a
-   * time; Home shows them from its next load. Charts change slowly and the
-   * answers are cached, so this runs about once per chart refresh.
+   * Chart entries as YouTube Music songs only: each video is swapped for its
+   * YouTube Music song (title, artist, square cover), entries without one are
+   * left out, and a song charting twice (video and lyric upload) shows once.
+   * Lookups run a few at a time and are cached, so this is slow only after a
+   * chart refresh. Without a matcher the entries are returned as they are.
    */
-  private lookUpCovers(tracks: TrackSummary[]): void {
-    const covers = this.covers;
-    if (!covers || this.coverLookupRunning) return;
-    const wanted = tracks.filter((track) => covers.peek(track) === undefined);
-    if (!wanted.length) return;
-
-    this.coverLookupRunning = true;
-    void (async () => {
-      try {
-        for (const track of wanted) await covers.find(track);
-      } finally {
-        this.coverLookupRunning = false;
+  private async toMusicSongs(tracks: TrackSummary[]): Promise<TrackSummary[]> {
+    const songs = this.songs;
+    if (!songs) return tracks;
+    const results: Array<TrackSummary | null> = new Array(tracks.length).fill(null);
+    let next = 0;
+    const worker = async () => {
+      while (next < tracks.length) {
+        const index = next++;
+        const track = tracks[index]!;
+        results[index] = songs.isSong(track) ? track : await songs.find(track);
       }
-    })();
+    };
+    await Promise.all(Array.from({ length: Math.min(SONG_LOOKUP_CONCURRENCY, tracks.length) }, worker));
+
+    const seen = new Set<string>();
+    return results.filter((song): song is TrackSummary => {
+      if (!song) return false;
+      const key = song.identifier || song.encodedTrack;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   /** The region's genre and language charts, for Explore; only when "auto" is on. */
@@ -209,7 +216,7 @@ export class YouTubeChartsService {
     if (!offered.some((chart) => chart.playlistId === playlistId)) {
       throw new BadRequestError("Unknown chart.");
     }
-    return (await this.loadPlaylist(playlistId) ?? []).slice(0, PLAY_LENGTH);
+    return this.toMusicSongs((await this.loadPlaylist(playlistId) ?? []).slice(0, PLAY_LENGTH));
   }
 
   private async resolveShelves(): Promise<DirectoryChart[]> {

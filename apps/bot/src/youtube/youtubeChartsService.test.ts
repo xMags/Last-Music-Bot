@@ -150,23 +150,24 @@ describe("YouTubeChartsService", () => {
     expect(covers.E).toBeNull();
   });
 
-  it("shows YouTube Music covers on chart entries and looks up the rest in the background", async () => {
-    const searchRaw = vi.fn().mockResolvedValue(chartResult(3));
-    const cover = "https://lh3.googleusercontent.com/chart-cover=w1000";
-    const known = new Map<string, { artworkUrl: string } | null>([["id-0", { artworkUrl: cover }], ["id-1", null]]);
-    const covers = {
-      peek: vi.fn((track: { identifier: string | null }) => known.get(track.identifier ?? "") as any),
-      find: vi.fn(async () => null),
+  it("shows chart entries as YouTube Music songs only, without repeats", async () => {
+    const searchRaw = vi.fn().mockResolvedValue(chartResult(4));
+    const song = (id: string) => ({
+      encodedTrack: `song-${id}`, identifier: `song-${id}`, title: `Song ${id}`, author: "Mira Sol",
+      durationMs: 200_000, uri: null, artworkUrl: "https://lh3.googleusercontent.com/x", sourceName: "youtube", isStream: false,
+    });
+    // id-0 and id-1 are the same song (video and lyric upload); id-2 has no YouTube Music song.
+    const answers: Record<string, ReturnType<typeof song> | null> = { "id-0": song("a"), "id-1": song("a"), "id-2": null, "id-3": song("b") };
+    const songs = {
+      isSong: vi.fn(() => false),
+      find: vi.fn(async (track: { identifier: string | null }) => answers[track.identifier ?? ""] ?? null),
     };
-    const service = new YouTubeChartsService({ searchRaw }, ["global"], log as any, undefined, Date.now, covers);
+    const service = new YouTubeChartsService({ searchRaw }, ["global"], log as any, undefined, Date.now, songs);
 
     const [shelf] = await service.getCharts();
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(shelf?.tracks[0]?.artworkUrl).toBe(cover);
-    expect(shelf?.tracks[1]?.artworkUrl).not.toBe(cover);
-    expect(covers.find).toHaveBeenCalledTimes(1);
-    expect(covers.find.mock.calls[0]?.[0]).toMatchObject({ identifier: "id-2" });
+    expect(shelf?.tracks.map((track) => track.identifier)).toEqual(["song-a", "song-b"]);
+    expect(songs.find).toHaveBeenCalledTimes(4);
   });
 
   it("shares one load between page loads that arrive together", async () => {
