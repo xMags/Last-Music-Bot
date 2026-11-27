@@ -37,6 +37,7 @@ import { createQueueDrag } from "./app/queueDrag.js";
 import { installKeyboardShortcuts } from "./app/keyboardShortcuts.js";
 import { createSearchSuggest } from "./app/searchSuggest.js";
 import { installCarouselArrows } from "./app/carouselArrows.js";
+import { createSettingsChanges } from "./app/settingsChanges.js";
 
 restoreCachedTheme();
 
@@ -1434,17 +1435,34 @@ function renderHomeShelfToggles(hidden) {
   const container = document.getElementById("homeShelfToggles");
   if (!container) return;
   container.replaceChildren(...HOME_SHELF_OPTIONS.map(([key, label]) => {
-    const row = document.createElement("label");
-    row.className = "home-shelf-toggle";
+    // A chip: the checkbox stays the real control (keyboard and screen readers).
+    const chip = document.createElement("label");
+    chip.className = "home-shelf-chip";
     const input = document.createElement("input");
     input.type = "checkbox";
     input.value = key;
     input.checked = !hidden.includes(key);
+    const mark = document.createElement("span");
+    mark.className = "home-shelf-chip-mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
     const text = document.createElement("span");
     text.textContent = label;
-    row.append(input, text);
-    return row;
+    chip.append(input, mark, text);
+    return chip;
   }));
+}
+
+const THEME_CHOICES = ["dark", "midnight", "amoled"];
+
+function getThemeChoice() {
+  return document.querySelector("#settingTheme input[name=settingTheme]:checked")?.value || "dark";
+}
+
+function setThemeChoice(theme) {
+  const value = THEME_CHOICES.includes(theme) ? theme : "dark";
+  const input = document.querySelector(`#settingTheme input[value="${value}"]`);
+  if (input) input.checked = true;
 }
 
 function readHiddenShelvesFromToggles() {
@@ -1462,18 +1480,18 @@ async function loadSettingsView() {
     const data = await fetchJson("/api/settings");
     const settings = data.settings;
     const volumeEl = document.getElementById("settingVolume");
-    const themeEl = document.getElementById("settingTheme");
     const saveHistoryEl = document.getElementById("settingSaveHistory");
 
     if (settings.defaultVolume) volumeEl.value = settings.defaultVolume;
-    if (settings.theme) themeEl.value = settings.theme;
-    applyTheme(themeEl.value);
+    setThemeChoice(settings.theme || "dark");
+    applyTheme(getThemeChoice());
     renderHomeShelfToggles(parseHiddenShelves(settings.homeHiddenShelves));
     if (settings.saveHistory !== undefined) saveHistoryEl.checked = settings.saveHistory !== "false";
     document.getElementById("settingVolumeValue").textContent = `${volumeEl.value}%`;
   } catch {
     // Defaults are fine
   }
+  userSettingsChanges.markSaved();
 
   // Load guilds for server settings
   try {
@@ -1530,12 +1548,12 @@ function updateServerSettingsVisibility(guild) {
   }
 
   if (guild.isAdmin) {
-    roleEl.innerHTML = `<span class="admin-badge is-admin">⚡ Admin</span> You can manage settings for this server`;
+    roleEl.innerHTML = `<span class="admin-badge is-admin">Admin</span> You can change this server's settings`;
     contentEl.classList.remove("hidden");
     lockedEl.classList.add("hidden");
     loadGuildSettings(guild.id);
   } else {
-    roleEl.innerHTML = `<span class="admin-badge not-admin">🔒 Member</span> View-only access`;
+    roleEl.innerHTML = `<span class="admin-badge not-admin">Member</span> Only admins can change these`;
     contentEl.classList.add("hidden");
     lockedEl.classList.remove("hidden");
   }
@@ -1568,6 +1586,7 @@ async function loadGuildSettings(guildId) {
   } catch {
     // Defaults are fine – might be 403 if not admin
   }
+  serverSettingsChanges.markSaved();
 }
 
 function populateChannelSelect(selectId, channels, selectedId) {
@@ -2104,18 +2123,57 @@ document.getElementById("guildSettingVolume").addEventListener("input", (e) => {
   document.getElementById("guildSettingVolumeValue").textContent = `${e.target.value}%`;
 });
 
+// Unsaved-change tracking: each tab's save bar shows only while its form differs.
+const userSettingsChanges = createSettingsChanges({
+  form: document.getElementById("settingsPanelUser"),
+  bar: document.getElementById("userSettingsBar"),
+  serialize: () => JSON.stringify([
+    document.getElementById("settingVolume").value,
+    getThemeChoice(),
+    document.getElementById("settingSaveHistory").checked,
+    readHiddenShelvesFromToggles().join(","),
+  ]),
+});
+const serverSettingsChanges = createSettingsChanges({
+  form: document.getElementById("settingsPanelServer"),
+  bar: document.getElementById("serverSettingsBar"),
+  serialize: () => JSON.stringify([
+    settingsSelectedGuildId,
+    document.getElementById("guildSettingVolume").value,
+    document.getElementById("guildSettingAnnounce").checked,
+    document.getElementById("guildSettingAutoplay").checked,
+    document.getElementById("guildSettingTextChannel").value,
+    document.getElementById("guildSettingVoiceChannel").value,
+  ]),
+});
+
+// Picking a theme previews it at once; Discard or leaving unsaved puts it back on next load.
+document.getElementById("settingTheme").addEventListener("change", () => applyTheme(getThemeChoice()));
+
+document.getElementById("homeShelvesShowAll").addEventListener("click", () => {
+  document.querySelectorAll("#homeShelfToggles input[type=checkbox]").forEach((input) => { input.checked = true; });
+  userSettingsChanges.refresh();
+});
+
+document.querySelector("[data-settings-discard=user]").addEventListener("click", () => {
+  void loadSettingsView();
+});
+document.querySelector("[data-settings-discard=server]").addEventListener("click", () => {
+  if (settingsSelectedGuildId) void loadGuildSettings(settingsSelectedGuildId);
+});
+
 // Save user settings
 document.getElementById("saveUserSettingsBtn").addEventListener("click", async () => {
   try {
     await postJson("/api/settings", {
       defaultVolume: document.getElementById("settingVolume").value,
-      theme: document.getElementById("settingTheme").value,
+      theme: getThemeChoice(),
       saveHistory: document.getElementById("settingSaveHistory").checked ? "true" : "false",
       homeHiddenShelves: readHiddenShelvesFromToggles().join(","),
     });
-    applyTheme(document.getElementById("settingTheme").value);
+    applyTheme(getThemeChoice());
     homeExtras.setHiddenShelves(readHiddenShelvesFromToggles());
-    showSettingsFeedback("userSettingsFeedback", "✓ Settings saved!");
+    userSettingsChanges.confirmSaved();
   } catch (err) {
     showSettingsFeedback("userSettingsFeedback", "Failed to save settings.", true);
   }
@@ -2139,7 +2197,7 @@ document.getElementById("saveServerSettingsBtn").addEventListener("click", async
       defaultTextChannelId: document.getElementById("guildSettingTextChannel").value,
       defaultVoiceChannelId: document.getElementById("guildSettingVoiceChannel").value,
     });
-    showSettingsFeedback("serverSettingsFeedback", "✓ Server settings saved!");
+    serverSettingsChanges.confirmSaved();
   } catch (err) {
     showSettingsFeedback("serverSettingsFeedback", err.message || "Failed to save server settings.", true);
   }

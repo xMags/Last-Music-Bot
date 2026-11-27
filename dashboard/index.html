@@ -379,190 +379,231 @@
 
           <!-- Settings View -->
           <section class="view-section" id="viewSettings">
-            <div class="content-section">
-              <h2 class="section-title">Settings</h2>
+            <div class="content-section settings-page">
+              <header class="settings-head">
+                <h2 class="section-title">Settings</h2>
+                <p class="settings-lead">Your preferences follow you to every server. Server settings apply to everyone in that server.</p>
+              </header>
 
               <!-- Settings Tabs -->
-              <div class="settings-tabs" id="settingsTabs">
-                <button class="settings-tab active" data-settings-tab="user">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                  User Preferences
+              <div class="settings-tabs" id="settingsTabs" role="tablist">
+                <button class="settings-tab active" data-settings-tab="user" role="tab">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                  You
                 </button>
-                <button class="settings-tab" data-settings-tab="server">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
-                  Server Settings
+                <button class="settings-tab" data-settings-tab="server" role="tab">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+                  Server
                 </button>
               </div>
 
               <!-- ─── User Settings Panel ─── -->
-              <div class="settings-panel active" id="settingsPanelUser">
-                <div class="settings-grid">
-
-                  <div class="setting-card-item glass-panel">
-                    <div class="setting-card-icon">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg>
-                    </div>
-                    <div class="setting-card-body">
-                      <span class="setting-card-label">Theme</span>
-                      <select id="settingTheme" class="settings-select">
-                        <option value="dark">Dark (Default)</option>
-                        <option value="midnight">Midnight</option>
-                        <option value="amoled">AMOLED</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div class="setting-card-item glass-panel">
-                    <div class="setting-card-icon">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
-                    </div>
-                    <div class="setting-card-body">
-                      <span class="setting-card-label">Default Volume</span>
-                      <div class="settings-range-row">
-                        <input type="range" id="settingVolume" min="0" max="100" value="100" class="settings-range" />
-                        <span class="settings-value" id="settingVolumeValue">100%</span>
+              <div class="settings-panel active" id="settingsPanelUser" data-settings-form="user">
+                <section class="settings-group" aria-labelledby="settingsGroupAppearance">
+                  <h3 class="settings-group-title" id="settingsGroupAppearance">Appearance</h3>
+                  <div class="settings-card">
+                    <div class="settings-row settings-row-stacked">
+                      <div class="settings-row-text">
+                        <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg></span>
+                        <div>
+                          <span class="settings-row-title" id="settingThemeLabel">Theme</span>
+                          <span class="settings-row-desc">Applies right away; save to keep it.</span>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-
-                  <div class="setting-card-item glass-panel">
-                    <div class="setting-card-icon">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                    </div>
-                    <div class="setting-card-body">
-                      <span class="setting-card-label">Save Listening History</span>
-                      <div class="settings-toggle-row">
-                        <span class="settings-toggle-desc">Track songs you play across all servers</span>
-                        <label class="toggle-switch">
-                          <input type="checkbox" id="settingSaveHistory" checked />
-                          <span class="toggle-slider"></span>
+                      <div class="theme-swatches" id="settingTheme" role="radiogroup" aria-labelledby="settingThemeLabel">
+                        <label class="theme-swatch" data-theme-swatch="dark">
+                          <input type="radio" name="settingTheme" value="dark" checked />
+                          <span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span>
+                          <span class="theme-swatch-name">Dark</span>
+                        </label>
+                        <label class="theme-swatch" data-theme-swatch="midnight">
+                          <input type="radio" name="settingTheme" value="midnight" />
+                          <span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span>
+                          <span class="theme-swatch-name">Midnight</span>
+                        </label>
+                        <label class="theme-swatch" data-theme-swatch="amoled">
+                          <input type="radio" name="settingTheme" value="amoled" />
+                          <span class="theme-swatch-preview" aria-hidden="true"><i></i><i></i><i></i></span>
+                          <span class="theme-swatch-name">AMOLED</span>
                         </label>
                       </div>
                     </div>
                   </div>
+                </section>
 
-                </div>
-
-                <div class="setting-card-item glass-panel setting-card-wide">
-                  <div class="setting-card-icon">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg>
+                <section class="settings-group" aria-labelledby="settingsGroupPlayback">
+                  <h3 class="settings-group-title" id="settingsGroupPlayback">Playback</h3>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-text">
+                        <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg></span>
+                        <div>
+                          <label class="settings-row-title" for="settingVolume">Default volume</label>
+                          <span class="settings-row-desc">Where the volume starts when you begin a session.</span>
+                        </div>
+                      </div>
+                      <div class="settings-range-row">
+                        <input type="range" id="settingVolume" min="0" max="100" value="100" class="settings-range" />
+                        <output class="settings-value" id="settingVolumeValue" for="settingVolume">100%</output>
+                      </div>
+                    </div>
                   </div>
-                  <div class="setting-card-body">
-                    <span class="setting-card-label" id="homeShelfTogglesLabel">Home sections</span>
-                    <span class="settings-toggle-desc">Choose what Home shows. Sections with nothing in them stay hidden anyway.</span>
+                </section>
+
+                <section class="settings-group" aria-labelledby="settingsGroupPrivacy">
+                  <h3 class="settings-group-title" id="settingsGroupPrivacy">Privacy</h3>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-text">
+                        <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg></span>
+                        <div>
+                          <label class="settings-row-title" for="settingSaveHistory">Save listening history</label>
+                          <span class="settings-row-desc">Powers History, Listen again and your mixes.</span>
+                        </div>
+                      </div>
+                      <label class="toggle-switch">
+                        <input type="checkbox" id="settingSaveHistory" checked />
+                        <span class="toggle-slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-group" aria-labelledby="homeShelfTogglesLabel">
+                  <div class="settings-group-head">
+                    <h3 class="settings-group-title" id="homeShelfTogglesLabel">Home sections</h3>
+                    <button type="button" class="settings-link" id="homeShelvesShowAll">Show all</button>
+                  </div>
+                  <div class="settings-card settings-card-padded">
+                    <p class="settings-row-desc">Pick what Home shows. Empty sections stay hidden anyway.</p>
                     <div class="home-shelf-toggles" id="homeShelfToggles" role="group" aria-labelledby="homeShelfTogglesLabel"></div>
                   </div>
-                </div>
+                </section>
 
-                <button class="accent-btn settings-save-btn" id="saveUserSettingsBtn">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 18px; height: 18px;"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  Save User Settings
-                </button>
-                <span class="settings-save-feedback" id="userSettingsFeedback"></span>
+                <div class="settings-savebar" id="userSettingsBar" aria-live="polite">
+                  <span class="settings-savebar-text">Unsaved changes</span>
+                  <span class="settings-savebar-saved"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>Saved</span>
+                  <span class="settings-save-feedback" id="userSettingsFeedback"></span>
+                  <button type="button" class="settings-discard-btn" data-settings-discard="user">Discard</button>
+                  <button type="button" class="accent-btn settings-save-btn" id="saveUserSettingsBtn">Save changes</button>
+                </div>
               </div>
 
               <!-- ─── Server Settings Panel ─── -->
-              <div class="settings-panel" id="settingsPanelServer">
-                <div class="settings-server-picker glass-panel" id="serverSettingsPicker">
-                  <h3 class="settings-section-title">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 20px; height: 20px;"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
-                    Select Server
-                  </h3>
-                  <select id="settingsGuildSelect" class="settings-select settings-guild-select"></select>
-                  <p class="settings-server-role" id="settingsServerRole"></p>
-                </div>
+              <div class="settings-panel" id="settingsPanelServer" data-settings-form="server">
+                <section class="settings-group" aria-labelledby="settingsGroupServer">
+                  <h3 class="settings-group-title" id="settingsGroupServer">Server</h3>
+                  <div class="settings-card" id="serverSettingsPicker">
+                    <div class="settings-row">
+                      <div class="settings-row-text">
+                        <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg></span>
+                        <div>
+                          <label class="settings-row-title" for="settingsGuildSelect">Server</label>
+                          <span class="settings-row-desc settings-server-role" id="settingsServerRole"></span>
+                        </div>
+                      </div>
+                      <select id="settingsGuildSelect" class="settings-select settings-guild-select"></select>
+                    </div>
+                  </div>
+                </section>
 
                 <!-- Admin-only server settings -->
                 <div id="serverSettingsContent" class="hidden">
-                  <div class="settings-grid">
-
-                    <div class="setting-card-item glass-panel">
-                      <div class="setting-card-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
-                      </div>
-                      <div class="setting-card-body">
-                        <span class="setting-card-label">Server Default Volume</span>
+                  <section class="settings-group" aria-labelledby="settingsGroupServerPlayback">
+                    <h3 class="settings-group-title" id="settingsGroupServerPlayback">Playback</h3>
+                    <div class="settings-card">
+                      <div class="settings-row">
+                        <div class="settings-row-text">
+                          <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg></span>
+                          <div>
+                            <label class="settings-row-title" for="guildSettingVolume">Default volume</label>
+                            <span class="settings-row-desc">Used when the bot starts a new session.</span>
+                          </div>
+                        </div>
                         <div class="settings-range-row">
                           <input type="range" id="guildSettingVolume" min="0" max="100" value="80" class="settings-range" />
-                          <span class="settings-value" id="guildSettingVolumeValue">80%</span>
-                        </div>
-                        <span class="settings-hint">Applied when the bot joins a new session.</span>
-                      </div>
-                    </div>
-
-                    <div class="setting-card-item glass-panel">
-                      <div class="setting-card-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-                      </div>
-                      <div class="setting-card-body">
-                        <span class="setting-card-label">Announce Now Playing</span>
-                        <div class="settings-toggle-row">
-                          <span class="settings-toggle-desc">Post a message when a new track starts</span>
-                          <label class="toggle-switch">
-                            <input type="checkbox" id="guildSettingAnnounce" checked />
-                            <span class="toggle-slider"></span>
-                          </label>
+                          <output class="settings-value" id="guildSettingVolumeValue" for="guildSettingVolume">80%</output>
                         </div>
                       </div>
-                    </div>
-
-                    <div class="setting-card-item glass-panel">
-                      <div class="setting-card-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 17H7a4 4 0 0 1 0-8h10"></path><path d="m13 7 4 4-4 4"></path></svg>
-                      </div>
-                      <div class="setting-card-body">
-                        <span class="setting-card-label">Autoplay Related Tracks</span>
-                        <div class="settings-toggle-row">
-                          <span class="settings-toggle-desc">When the queue runs out, keep playing related songs from YouTube Music radio</span>
-                          <label class="toggle-switch">
-                            <input type="checkbox" id="guildSettingAutoplay" />
-                            <span class="toggle-slider"></span>
-                          </label>
+                      <div class="settings-row">
+                        <div class="settings-row-text">
+                          <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 17H7a4 4 0 0 1 0-8h10"></path><path d="m13 7 4 4-4 4"></path></svg></span>
+                          <div>
+                            <label class="settings-row-title" for="guildSettingAutoplay">Autoplay</label>
+                            <span class="settings-row-desc">When the queue ends, keep playing related songs.</span>
+                          </div>
                         </div>
-                        <span class="settings-hint">On by default. Needs no setup.</span>
+                        <label class="toggle-switch">
+                          <input type="checkbox" id="guildSettingAutoplay" />
+                          <span class="toggle-slider"></span>
+                        </label>
                       </div>
                     </div>
+                  </section>
 
-                    <div class="setting-card-item glass-panel">
-                      <div class="setting-card-icon setting-card-icon-amber">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                      </div>
-                      <div class="setting-card-body">
-                        <span class="setting-card-label">Command Channel Lock</span>
+                  <section class="settings-group" aria-labelledby="settingsGroupChannels">
+                    <h3 class="settings-group-title" id="settingsGroupChannels">Channels</h3>
+                    <div class="settings-card">
+                      <div class="settings-row">
+                        <div class="settings-row-text">
+                          <span class="settings-row-icon is-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>
+                          <div>
+                            <label class="settings-row-title" for="guildSettingTextChannel">Command channel</label>
+                            <span class="settings-row-desc">Only allow bot commands in this text channel.</span>
+                          </div>
+                        </div>
                         <select id="guildSettingTextChannel" class="settings-select">
-                          <option value="">Any channel (no lock)</option>
+                          <option value="">Any channel</option>
                         </select>
-                        <span class="settings-hint">Restrict bot slash commands to this text channel only.</span>
                       </div>
-                    </div>
-
-                    <div class="setting-card-item glass-panel">
-                      <div class="setting-card-icon setting-card-icon-violet">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
-                      </div>
-                      <div class="setting-card-body">
-                        <span class="setting-card-label">Default Voice Channel</span>
+                      <div class="settings-row">
+                        <div class="settings-row-text">
+                          <span class="settings-row-icon is-violet" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"></path><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg></span>
+                          <div>
+                            <label class="settings-row-title" for="guildSettingVoiceChannel">Default voice channel</label>
+                            <span class="settings-row-desc">The bot joins this one when nobody picks.</span>
+                          </div>
+                        </div>
                         <select id="guildSettingVoiceChannel" class="settings-select">
                           <option value="">Not set</option>
                         </select>
-                        <span class="settings-hint">The bot will prefer joining this voice channel.</span>
                       </div>
                     </div>
+                  </section>
 
+                  <section class="settings-group" aria-labelledby="settingsGroupAnnounce">
+                    <h3 class="settings-group-title" id="settingsGroupAnnounce">Announcements</h3>
+                    <div class="settings-card">
+                      <div class="settings-row">
+                        <div class="settings-row-text">
+                          <span class="settings-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></span>
+                          <div>
+                            <label class="settings-row-title" for="guildSettingAnnounce">Now playing card</label>
+                            <span class="settings-row-desc">Post a card in the text channel when a song starts.</span>
+                          </div>
+                        </div>
+                        <label class="toggle-switch">
+                          <input type="checkbox" id="guildSettingAnnounce" checked />
+                          <span class="toggle-slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                  </section>
+
+                  <div class="settings-savebar" id="serverSettingsBar" aria-live="polite">
+                    <span class="settings-savebar-text">Unsaved server changes</span>
+                  <span class="settings-savebar-saved"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>Saved</span>
+                    <span class="settings-save-feedback" id="serverSettingsFeedback"></span>
+                    <button type="button" class="settings-discard-btn" data-settings-discard="server">Discard</button>
+                    <button type="button" class="accent-btn settings-save-btn" id="saveServerSettingsBtn">Save changes</button>
                   </div>
-
-                  <button class="accent-btn settings-save-btn" id="saveServerSettingsBtn">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 18px; height: 18px;"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                    Save Server Settings
-                  </button>
-                  <span class="settings-save-feedback" id="serverSettingsFeedback"></span>
                 </div>
 
                 <!-- Non-admin notice -->
-                <div id="serverSettingsLocked" class="settings-locked-notice glass-panel hidden">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="settings-locked-icon"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                  <h3>Admin Access Required</h3>
-                  <p>You need the <strong>Manage Server</strong> permission to modify settings for this server.</p>
+                <div id="serverSettingsLocked" class="settings-locked-notice settings-card hidden">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="settings-locked-icon" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                  <h3>Admin access required</h3>
+                  <p>You need the <strong>Manage Server</strong> permission to change this server's settings.</p>
                 </div>
               </div>
             </div>
