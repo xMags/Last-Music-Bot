@@ -2856,3 +2856,26 @@ label.settings-row-title { cursor: pointer; }
   color: #FFFFFF;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
 }
+
+/* Library links, Server page and Browse (the phone tabs; they work on desktop too) */
+.library-link {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.library-link:hover { background: var(--surface-2); }
+.library-chevron { font-size: 24px; color: var(--text-faint); line-height: 1; }
+.settings-row-icon.is-pink { color: var(--pink); background: var(--pink-soft); box-shadow: inset 0 0 0 1px rgba(255, 79, 158, 0.16); }
+.server-live-icon { background: var(--surface-3); box-shadow: none; }
+.server-live-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-faint); }
+.server-status.is-live .server-live-dot { background: var(--success); box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.2); }
+.server-settings-link { align-self: flex-start; }
+.browse-content { display: flex; flex-direction: column; gap: 28px; }
+.browse-section { display: flex; flex-direction: column; gap: 12px; }
+
+.settings-row-text > span:not(.settings-row-icon) { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.library-link .settings-row-text { flex: 1 1 auto; }

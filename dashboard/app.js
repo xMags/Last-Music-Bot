@@ -40,6 +40,8 @@ import { installCarouselArrows } from "./app/carouselArrows.js";
 import { createSettingsChanges } from "./app/settingsChanges.js";
 import { createMixesView } from "./app/mixesView.js";
 import { createCollectionView } from "./app/collectionView.js";
+import { createBrowseView } from "./app/browseView.js";
+import { createServerView } from "./app/serverView.js";
 import { createLyricsPanel } from "./app/lyricsPanel.js";
 
 restoreCachedTheme();
@@ -1279,7 +1281,9 @@ document.querySelectorAll(".panel-tab").forEach((tab) => {
 });
 
 function renderNowPlaying(payload) {
+  state.lastPayload = payload;
   lyricsPanel.update(payload);
+  if (state.currentView === "server") serverView.render(payload);
   renderQueueNow(payload);
   renderPlayerExtras(payload);
 }
@@ -1691,8 +1695,11 @@ function switchView(viewName, { keepSearch = false } = {}) {
       li.removeAttribute("aria-current");
     }
   });
+  // Pages reached from Library light the Library tab; a detail page keeps the tab it came from.
+  const LIBRARY_VIEWS = ["library", "liked", "history", "playlists", "mixes"];
+  const tabView = LIBRARY_VIEWS.includes(viewName) ? "library" : viewName === "collection" ? (LIBRARY_VIEWS.includes(collectionReturnView) ? "library" : collectionReturnView) : viewName;
   document.querySelectorAll(".mobile-tab[data-tab-view]").forEach((tab) => {
-    const isActive = tab.dataset.tabView === viewName;
+    const isActive = tab.dataset.tabView === tabView;
     tab.classList.toggle("active", isActive);
     if (isActive) {
       tab.setAttribute("aria-current", "page");
@@ -1714,6 +1721,9 @@ function switchView(viewName, { keepSearch = false } = {}) {
     settings: "viewSettings",
     mixes: "viewMixes",
     collection: "viewCollection",
+    browse: "viewBrowse",
+    library: "viewLibrary",
+    server: "viewServer",
   };
 
   const targetId = viewMap[viewName];
@@ -1728,6 +1738,8 @@ function switchView(viewName, { keepSearch = false } = {}) {
   if (viewName === "playlists") loadPlaylistsView();
   if (viewName === "settings") loadSettingsView();
   if (viewName === "mixes") void mixesView.open();
+  if (viewName === "browse") void browseView.open();
+  if (viewName === "server") serverView.render(state.lastPayload ?? null);
   if (viewName === "collection" && pendingCollection) {
     void collectionView.open(pendingCollection);
     pendingCollection = null;
@@ -1960,6 +1972,23 @@ const collectionView = createCollectionView({
     showError: (message) => setErrorBanner(message),
     back: () => switchView(collectionReturnView),
   },
+});
+const browseView = createBrowseView({
+  api: { fetchJson },
+  callbacks: { openCollection: (collection) => openCollection(collection) },
+});
+const serverView = createServerView({
+  elements,
+  callbacks: {
+    getState: () => state.lastPayload ?? null,
+    openServerSettings: () => {
+      switchView("settings");
+      switchSettingsTab("server");
+    },
+  },
+});
+document.querySelectorAll("[data-library-go]").forEach((button) => {
+  button.addEventListener("click", () => switchView(button.dataset.libraryGo));
 });
 homeExtras.bindEvents();
 
