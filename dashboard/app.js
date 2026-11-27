@@ -296,7 +296,7 @@ function updateLikedCount() {
 }
 
 function syncLikeButtons() {
-  document.querySelectorAll(".like-action-btn[data-track-key], .now-hero-like[data-track-key]").forEach((button) => {
+  document.querySelectorAll(".like-action-btn[data-track-key], .player-like-btn[data-track-key]").forEach((button) => {
     const isLiked = state.likedTrackIds.has(button.dataset.trackKey || "");
     button.classList.toggle("liked", isLiked);
     button.title = isLiked ? "Unlike" : "Like";
@@ -649,7 +649,6 @@ async function loadHomeView() {
     }));
 
     const mixes = Array.isArray(data.mixes) ? data.mixes : [];
-    homeExtras.renderStats(data.stats);
     homeExtras.renderMixes(mixes);
     homeExtras.renderRecentlyLiked(Array.isArray(data.recentlyLiked) ? data.recentlyLiked : []);
 
@@ -1058,7 +1057,7 @@ function renderState(payload) {
   state.paused = payload.paused;
   state.playing = payload.playing;
   state.currentTrack = payload.current || null;
-  renderNowPlayingHero(payload);
+  renderNowPlaying(payload);
 
   if (payload.playing && !payload.paused) {
     elements.playPauseButton.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>';
@@ -1075,26 +1074,7 @@ function renderState(payload) {
   }
 }
 
-// ── Now Playing Hero (Home) ────────────────────────────────────────────
-const nowHero = {
-  root: document.getElementById("nowHero"),
-  art: document.getElementById("nowHeroArt"),
-  status: document.getElementById("nowHeroStatus"),
-  statusText: document.getElementById("nowHeroStatusText"),
-  title: document.getElementById("nowHeroTitle"),
-  meta: document.getElementById("nowHeroMeta"),
-  elapsed: document.getElementById("nowHeroElapsed"),
-  duration: document.getElementById("nowHeroDuration"),
-  fill: document.getElementById("nowHeroFill"),
-  playPause: document.getElementById("nowHeroPlayPause"),
-  skip: document.getElementById("nowHeroSkip"),
-  like: document.getElementById("nowHeroLike"),
-  save: document.getElementById("nowHeroSave"),
-};
-const PAUSE_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg>';
-const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"></path></svg>';
-let nowHeroArtworkUrl = null;
-
+// ── Now playing: queue panel artwork and player bar extras ────────────
 // The queue panel's large artwork and title for the current song.
 const queueNow = {
   root: document.getElementById("queueNow"),
@@ -1132,84 +1112,121 @@ function renderQueueNow(payload) {
   }
 }
 
-// Mirrors the player bar on the Home view. Playback buttons forward to the
-// player bar's own buttons so both share one set of handlers and rules.
-function renderNowPlayingHero(payload) {
-  renderQueueNow(payload);
-  if (!nowHero.root) return;
-  const viewHome = document.getElementById("viewHome");
+// Player bar controls beyond play/pause, next and stop.
+const playerExtras = {
+  previous: document.getElementById("previousButton"),
+  shuffle: document.getElementById("shuffleButton"),
+  repeat: document.getElementById("repeatButton"),
+  like: document.getElementById("playerLikeButton"),
+  volume: document.getElementById("volumeSlider"),
+  progress: document.getElementById("progressTrack"),
+};
+const REPEAT_ORDER = ["off", "all", "one"];
+const REPEAT_LABELS = { off: "Repeat: off", all: "Repeat: whole queue", one: "Repeat: this song" };
+let volumeDragging = false;
+let volumeSendTimer = 0;
+
+function renderPlayerExtras(payload) {
   const current = payload.current;
-  viewHome?.classList.toggle("has-current", Boolean(current));
-  nowHero.root.classList.toggle("hidden", !current);
+  const controllable = Boolean(payload.connected && current);
+  const manualQueued = (payload.queue || []).filter((track) => track.queueSource !== "autoplay").length;
 
-  if (!current) {
-    nowHeroArtworkUrl = null;
-    nowHero.art.replaceChildren();
-    delete nowHero.like.dataset.trackKey;
-    return;
-  }
+  playerExtras.previous.disabled = !controllable;
+  playerExtras.previous.title = payload.canGoBack ? "Previous" : "Back to the start";
+  playerExtras.shuffle.disabled = !payload.connected || manualQueued < 2;
 
-  const isPlaying = payload.playing && !payload.paused;
-  nowHero.status.classList.toggle("is-paused", !isPlaying);
-  const channelName = state.voiceChannels.find((channel) => channel.id === payload.selectedVoiceChannelId)?.name;
-  const statusLabel = !payload.connected ? "Loaded" : isPlaying ? "Now playing" : "Paused";
-  nowHero.statusText.textContent = channelName ? `${statusLabel} in ${channelName}` : statusLabel;
+  const mode = REPEAT_ORDER.includes(payload.repeatMode) ? payload.repeatMode : "off";
+  state.repeatMode = mode;
+  playerExtras.repeat.dataset.mode = mode;
+  playerExtras.repeat.title = REPEAT_LABELS[mode];
+  playerExtras.repeat.setAttribute("aria-label", REPEAT_LABELS[mode]);
+  playerExtras.repeat.setAttribute("aria-pressed", String(mode !== "off"));
+  playerExtras.repeat.disabled = !payload.connected;
 
-  nowHero.title.textContent = current.title;
-  nowHero.title.title = current.title;
-  nowHero.meta.textContent = [current.author, current.requestedByUsername ? `Requested by ${current.requestedByUsername}` : ""]
-    .filter(Boolean)
-    .join(" · ");
-
-  const durationMs = current.durationMs || 0;
-  const positionMs = Math.min(payload.currentPositionMs || 0, durationMs || Infinity);
-  nowHero.elapsed.textContent = formatDuration(positionMs);
-  nowHero.duration.textContent = formatDuration(durationMs);
-  nowHero.fill.style.width = durationMs > 0 ? `${Math.min(Math.max((positionMs / durationMs) * 100, 0), 100)}%` : "100%";
-
-  const artworkUrl = getArtworkUrl(current);
-  if (artworkUrl !== nowHeroArtworkUrl) {
-    nowHeroArtworkUrl = artworkUrl;
-    nowHero.art.replaceChildren(
-      artworkUrl ? createArtworkImage(artworkUrl, "now-hero-art-image", "eager") : createMusicNotePlaceholder("now-hero-art-placeholder", 56),
-    );
-  }
-
-  nowHero.playPause.innerHTML = isPlaying ? PAUSE_ICON : PLAY_ICON;
-  nowHero.playPause.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-  nowHero.playPause.disabled = elements.playPauseButton.disabled;
-  nowHero.skip.disabled = elements.skipButton.disabled;
-
-  const trackKey = getTrackKey(current);
+  const trackKey = current ? getTrackKey(current) : "";
   if (trackKey) {
-    nowHero.like.dataset.trackKey = trackKey;
+    playerExtras.like.dataset.trackKey = trackKey;
   } else {
-    delete nowHero.like.dataset.trackKey;
+    delete playerExtras.like.dataset.trackKey;
+    playerExtras.like.classList.remove("liked");
+    playerExtras.like.setAttribute("aria-pressed", "false");
   }
-  nowHero.like.disabled = !trackKey;
+  playerExtras.like.disabled = !trackKey;
+
+  // Leave the slider alone while someone is dragging it.
+  if (!volumeDragging && Number.isFinite(payload.volume)) {
+    playerExtras.volume.value = String(payload.volume);
+  }
+  playerExtras.volume.disabled = !payload.connected;
+
+  const durationMs = current && !current.isStream ? current.durationMs || 0 : 0;
+  playerExtras.progress.setAttribute("aria-valuemax", String(Math.round(durationMs / 1000)));
+  playerExtras.progress.setAttribute("aria-valuenow", String(Math.round((payload.currentPositionMs || 0) / 1000)));
+  playerExtras.progress.classList.toggle("is-seekable", controllable && durationMs > 0);
   syncLikeButtons();
 }
 
-if (nowHero.root) {
-  nowHero.playPause.addEventListener("click", () => elements.playPauseButton.click());
-  nowHero.skip.addEventListener("click", () => elements.skipButton.click());
-  nowHero.like.addEventListener("click", async () => {
-    if (!state.currentTrack) return;
-    try {
-      await toggleTrackLike(normalizeTrack(state.currentTrack));
-    } catch (err) {
-      setErrorBanner(err.message || "Failed to update liked tracks.");
-    }
-  });
-  nowHero.save.addEventListener("click", async () => {
-    if (!state.currentTrack) return;
-    try {
-      await promptAddToPlaylist(normalizeTrack(state.currentTrack));
-    } catch (err) {
-      setErrorBanner(err.message || "Failed to add track to playlist.");
-    }
-  });
+function renderNowPlaying(payload) {
+  renderQueueNow(payload);
+  renderPlayerExtras(payload);
 }
+
+async function runPlayerAction(path, body, failureText) {
+  try {
+    await postGuildJson(path, body);
+    await refreshState();
+  } catch (error) {
+    setErrorBanner(error?.message || failureText);
+  }
+}
+
+function seekTo(positionMs) {
+  const current = state.currentTrack;
+  if (!current || current.isStream || !current.durationMs) return;
+  const target = Math.max(0, Math.min(Math.round(positionMs), current.durationMs));
+  return runPlayerAction("/api/seek", { positionMs: target }, "Couldn't jump to that point.");
+}
+
+playerExtras.previous.addEventListener("click", () => runPlayerAction("/api/previous", {}, "Couldn't go back."));
+playerExtras.shuffle.addEventListener("click", () => runPlayerAction("/api/queue/shuffle", {}, "Couldn't shuffle the queue."));
+playerExtras.repeat.addEventListener("click", () => {
+  const next = REPEAT_ORDER[(REPEAT_ORDER.indexOf(state.repeatMode || "off") + 1) % REPEAT_ORDER.length];
+  return runPlayerAction("/api/repeat", { mode: next }, "Couldn't change repeat.");
+});
+playerExtras.like.addEventListener("click", async () => {
+  if (!state.currentTrack) return;
+  try {
+    await toggleTrackLike(normalizeTrack(state.currentTrack));
+  } catch (error) {
+    setErrorBanner(error?.message || "Failed to update liked tracks.");
+  }
+});
+
+// Volume: send once the slider settles, not on every pixel of a drag.
+playerExtras.volume.addEventListener("input", () => {
+  volumeDragging = true;
+  window.clearTimeout(volumeSendTimer);
+  volumeSendTimer = window.setTimeout(async () => {
+    await runPlayerAction("/api/volume", { volume: Number(playerExtras.volume.value) }, "Couldn't change the volume.");
+    volumeDragging = false;
+  }, 250);
+});
+
+playerExtras.progress.addEventListener("click", (event) => {
+  const current = state.currentTrack;
+  if (!current?.durationMs || !playerExtras.progress.classList.contains("is-seekable")) return;
+  const rect = playerExtras.progress.getBoundingClientRect();
+  const fraction = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1);
+  void seekTo(fraction * current.durationMs);
+});
+playerExtras.progress.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  if (!playerExtras.progress.classList.contains("is-seekable")) return;
+  event.preventDefault();
+  const step = event.key === "ArrowRight" ? 10_000 : -10_000;
+  const now = Number(playerExtras.progress.getAttribute("aria-valuenow") || 0) * 1000;
+  void seekTo(now + step);
+});
 
 // ── Liked Music View ───────────────────────────────────────────────────
 async function loadLikedView() {
@@ -1320,7 +1337,6 @@ let settingsSelectedGuildId = null;
 // Home shelves a user can turn off, in the order Home shows them.
 const HOME_SHELF_OPTIONS = [
   ["quickPicks", "Quick picks"],
-  ["stats", "This week"],
   ["mixes", "Your mixes"],
   ["jumpBackIn", "Listen again"],
   ["rediscover", "Rediscover"],
@@ -1462,7 +1478,8 @@ async function loadGuildSettings(guildId) {
     else volumeEl.value = 80;
     if (settings.announceTracks !== undefined) announceEl.checked = settings.announceTracks !== "false";
     else announceEl.checked = true;
-    autoplayEl.checked = settings.autoplayEnabled === "true";
+    // On unless the server turned it off.
+    autoplayEl.checked = settings.autoplayEnabled !== "false";
     document.getElementById("guildSettingVolumeValue").textContent = `${volumeEl.value}%`;
 
     // Fetch channels and populate dropdowns

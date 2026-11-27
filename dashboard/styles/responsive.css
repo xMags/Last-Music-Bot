@@ -149,29 +149,9 @@
 
   .view-section { gap: 24px; }
 
-  /* Now playing: smaller art beside the text */
-  .now-hero {
-    gap: 16px;
-    padding: 16px;
-    border-radius: 18px;
-  }
-  .now-hero-art {
-    flex-basis: 96px;
-    width: 96px;
-    height: 96px;
-    border-radius: 12px;
-  }
-  .now-hero-body { flex-basis: 180px; gap: 8px; }
-  .now-hero-title { font-size: 1.35rem; }
-  .now-hero-meta { font-size: 0.88rem; }
-  .now-hero-progress { order: 5; }
-  .now-hero-actions { order: 6; }
 
   .home-hero { padding: 22px 20px; }
 
-  .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-stat { padding: 12px 14px; }
-  .home-stat-value { font-size: 1.25rem; }
 
   .quick-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .quick-pick { min-height: 52px; gap: 10px; padding-right: 8px; }
@@ -229,6 +209,11 @@
     max-width: none;
   }
   .player-voice-controls .action-btn { min-height: 40px; }
+  /* Phones keep the essentials: like, previous, play, next and volume. */
+  #shuffleButton,
+  #repeatButton,
+  .player-voice-controls #stopButton { display: none; }
+  .volume-control input[type="range"] { width: 72px; }
 
   .mobile-tabbar {
     grid-area: tabs;
@@ -332,7 +317,5 @@
   .scroll-area { padding: 10px 12px 24px; }
   .server-picker-minimal { padding: 0 10px; }
   .server-picker-minimal .server-icon { display: none; }
-  .now-hero-art { flex-basis: 76px; width: 76px; height: 76px; }
-  .now-hero-pill { flex: 1 1 100%; justify-content: center; }
   .time-current, .time-total { min-width: 30px; font-size: 0.7rem; }
 }

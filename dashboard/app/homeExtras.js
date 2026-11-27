@@ -7,14 +7,6 @@ const HEART_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="tr
 // Requests per batch call, matching the server's batch limit headroom.
 const BATCH_SIZE = 150;
 
-function formatListeningTime(ms) {
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
-}
-
 export function createHomeExtras({ api, helpers, callbacks }) {
   const el = (id) => document.getElementById(id);
 
@@ -123,21 +115,6 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     }
 
     el("quickPicks").classList.toggle("hidden", grid.children.length === 0);
-  }
-
-  function renderStats(stats) {
-    const section = el("homeStats");
-    if (!stats || !stats.plays) {
-      section.classList.add("hidden");
-      return;
-    }
-    el("statPlays").textContent = String(stats.plays);
-    el("statTracks").textContent = String(stats.distinctTracks);
-    el("statTime").textContent = formatListeningTime(stats.listenedMs);
-    const artist = el("statArtist");
-    artist.textContent = stats.topArtist?.name ?? "-";
-    artist.title = stats.topArtist?.name ?? "";
-    section.classList.remove("hidden");
   }
 
   function createMixCard(mix) {
@@ -370,7 +347,6 @@ export function createHomeExtras({ api, helpers, callbacks }) {
 
   return {
     renderQuickPicks,
-    renderStats,
     renderMixes,
     renderRecentlyLiked,
     renderLiked,
