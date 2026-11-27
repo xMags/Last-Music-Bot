@@ -4,6 +4,7 @@ import https from "node:https";
 import jwt from "jsonwebtoken";
 
 import { HEALTHCHECK_TOKEN_AUDIENCE, HEALTHCHECK_TOKEN_ISSUER } from "../api/createAppContext";
+import { isPlaceholderSecret } from "../config";
 
 type JsonValue = Record<string, unknown> | null;
 
@@ -49,9 +50,15 @@ async function main(): Promise<void> {
     throw new Error(`Unsupported healthcheck mode "${mode}".`);
   }
 
-  const sessionSigningKey = process.env.SESSION_SIGNING_KEY?.trim() || process.env.JWT_SECRET?.trim();
+  // Pick the key the way loadConfig does: sample values count as unset, and
+  // outside production the server then falls back to its development key.
+  const configured = [process.env.SESSION_SIGNING_KEY, process.env.JWT_SECRET]
+    .map((value) => value?.trim())
+    .find((value): value is string => Boolean(value) && !isPlaceholderSecret(value));
+  const sessionSigningKey = configured
+    ?? (process.env.NODE_ENV === "production" ? null : "change-me-in-production");
   if (!sessionSigningKey) {
-    throw new Error("SESSION_SIGNING_KEY or JWT_SECRET is required for the bot healthcheck.");
+    throw new Error("SESSION_SIGNING_KEY (or the legacy JWT_SECRET) must be set to your own secret for the bot healthcheck.");
   }
 
   const webPort = process.env.WEB_PORT?.trim() || "3000";

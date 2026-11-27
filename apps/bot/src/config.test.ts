@@ -99,6 +99,50 @@ describe("loadConfig", () => {
     expect(config.auditLogRoot.endsWith("audit")).toBe(true);
   });
 
+  it("refuses sample secrets in production, including through the legacy JWT_SECRET", () => {
+    process.env.NODE_ENV = "production";
+    process.env.DISCORD_TOKEN = "token";
+    process.env.LAVALINK_PASSWORD = "lavalink-password";
+    process.env.SESSION_SIGNING_KEY = "change-me-in-production";
+    process.env.DATA_ENCRYPTION_KEY = "a".repeat(40);
+    process.env.JWT_SECRET = "replace_me";
+
+    expect(() => loadConfig()).toThrow(/SESSION_SIGNING_KEY must be set to your own secret/);
+
+    process.env.SESSION_SIGNING_KEY = "b".repeat(40);
+    process.env.DATA_ENCRYPTION_KEY = "";
+    process.env.JWT_SECRET = "change_me";
+    expect(() => loadConfig()).toThrow(/DATA_ENCRYPTION_KEY must be set to your own secret/);
+  });
+
+  it("ignores a sample JWT_SECRET instead of using it as a legacy key", () => {
+    process.env.NODE_ENV = "production";
+    process.env.DISCORD_TOKEN = "token";
+    process.env.LAVALINK_PASSWORD = "lavalink-password";
+    process.env.SESSION_SIGNING_KEY = "s".repeat(40);
+    process.env.DATA_ENCRYPTION_KEY = "d".repeat(40);
+    process.env.JWT_SECRET = "change-me-in-production";
+
+    const config = loadConfig();
+
+    expect(config.jwtSecret).toBeNull();
+    expect(config.sessionSigningKey).toBe("s".repeat(40));
+  });
+
+  it("warns about secrets that are too short to be safe", () => {
+    process.env.NODE_ENV = "production";
+    process.env.DISCORD_TOKEN = "token";
+    process.env.LAVALINK_PASSWORD = "lavalink-password";
+    process.env.SESSION_SIGNING_KEY = "short-session";
+    process.env.DATA_ENCRYPTION_KEY = "d".repeat(40);
+    process.env.JWT_SECRET = "";
+
+    const warnings = getOperationalWarnings(loadConfig());
+
+    expect(warnings.some((warning) => warning.startsWith("SESSION_SIGNING_KEY is shorter than 32 characters"))).toBe(true);
+    expect(warnings.some((warning) => warning.startsWith("DATA_ENCRYPTION_KEY is shorter"))).toBe(false);
+  });
+
   it("reports operational warnings for deprecated and risky secret setups", () => {
     const warnings = getOperationalWarnings({
       nodeEnv: "production",
