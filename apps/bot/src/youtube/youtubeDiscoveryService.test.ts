@@ -31,6 +31,15 @@ describe("YouTubeDiscoveryService", () => {
     expect(searchRaw).toHaveBeenCalledWith("chill hits", undefined, "home-discovery");
   });
 
+  it("leaves out hour-long mixes and short clips", async () => {
+    const result = searchResult(["A", "B", "C"]);
+    result.tracks[0]!.info.duration = 3_600_000;
+    result.tracks[1]!.info.duration = 20_000;
+    const service = new YouTubeDiscoveryService({ searchRaw: vi.fn().mockResolvedValue(result) }, log as any);
+
+    expect((await service.getMoodMix("party")).tracks.map((track) => track.identifier)).toEqual(["id-2"]);
+  });
+
   it("refuses unknown moods", async () => {
     const service = new YouTubeDiscoveryService({ searchRaw: vi.fn() }, log as any);
     await expect(service.getMoodMix("everything")).rejects.toThrow("Unknown mood.");
