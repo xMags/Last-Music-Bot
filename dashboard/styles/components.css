@@ -1594,3 +1594,222 @@
 
 /* ── Phone tab bar (hidden above phone width) ──────────────────────── */
 .mobile-tabbar { display: none; }
+
+/* ── Quick picks ───────────────────────────────────────────────────── */
+.quick-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.quick-pick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 0 12px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.quick-pick:hover {
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+}
+.quick-pick-art {
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.quick-pick-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.quick-pick-art.is-liked {
+  background: var(--pink-soft);
+  color: var(--pink);
+}
+.quick-pick-art.is-liked svg { width: 26px; height: 26px; }
+.quick-pick-art.is-playlist {
+  background:
+    linear-gradient(90deg, #2A1E4A 50%, #123A4A 50%) top / 100% 50% no-repeat,
+    linear-gradient(90deg, #4A1E36 50%, #1E3A2E 50%) bottom / 100% 50% no-repeat;
+}
+.quick-pick-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.quick-pick-title {
+  font-weight: 600;
+  font-size: 0.92rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-pick-meta {
+  font-size: 0.8rem;
+  color: var(--text-faint);
+}
+.quick-pick-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.quick-pick-play svg { width: 16px; height: 16px; margin-left: 2px; }
+.quick-pick:hover .quick-pick-play,
+.quick-pick:focus-visible .quick-pick-play { opacity: 1; }
+
+/* Four covers in a 2x2 grid, for mixes */
+.is-mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.is-mosaic img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ── This week's stats ─────────────────────────────────────────────── */
+.home-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--line);
+  overflow: hidden;
+}
+.home-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 18px;
+  background: var(--surface);
+  min-width: 0;
+}
+.home-stat-value {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.home-stat-label {
+  font-size: 0.82rem;
+  color: var(--text-faint);
+}
+.home-stat-artist .home-stat-value { color: var(--accent); }
+
+.home-charts {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+.home-charts:empty { display: none; }
+
+/* ── Song "More" button and menu ───────────────────────────────────── */
+.track-more-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+.track-more-btn svg { width: 18px; height: 18px; }
+.track-more-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-main);
+}
+
+/* On cards it sits in the top-right corner of the cover */
+.shelf-card,
+.track-card { position: relative; }
+.shelf-card > .track-more-btn,
+.track-card > .track-more-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 3;
+  background: rgba(7, 8, 15, 0.72);
+  color: var(--text-main);
+}
+.shelf-card > .track-more-btn:hover,
+.track-card > .track-more-btn:hover { background: rgba(7, 8, 15, 0.9); }
+@media (hover: hover) {
+  .shelf-card > .track-more-btn,
+  .track-card > .track-more-btn { opacity: 0; }
+  .shelf-card:hover > .track-more-btn,
+  .shelf-card:focus-within > .track-more-btn,
+  .track-card:hover > .track-more-btn,
+  .track-card:focus-within > .track-more-btn { opacity: 1; }
+}
+
+.track-menu {
+  position: fixed;
+  z-index: 1300;
+  min-width: 210px;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.track-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.track-menu-item svg {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.track-menu-item:hover,
+.track-menu-item:focus-visible {
+  background: var(--surface-3);
+  box-shadow: none;
+}
+.track-menu-item.liked svg {
+  color: var(--pink);
+  fill: currentColor;
+}
+
+.history-btn.danger-icon-btn { color: #FFB3BC; }
+.history-btn.danger-icon-btn:hover { background: var(--danger-bg); }

@@ -453,7 +453,7 @@ export function createPlaylistsDomain({
             <button class="history-btn queue-playlist-btn" title="Add to queue">
               <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
             </button>
-            <button class="history-btn remove-playlist-item-btn" title="Remove from playlist" style="color: #ff5252;">
+            <button class="history-btn remove-playlist-item-btn danger-icon-btn" title="Remove from playlist">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
           </div>
@@ -512,6 +512,7 @@ export function createPlaylistsDomain({
           }
         });
 
+        row.querySelector(".history-actions").append(helpers.createTrackMoreButton(item.track, row));
         trackList.append(row);
       });
     } catch {

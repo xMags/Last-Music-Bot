@@ -168,6 +168,17 @@
   .now-hero-actions { order: 6; }
 
   .home-hero { padding: 22px 20px; }
+
+  .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-stat { padding: 12px 14px; }
+  .home-stat-value { font-size: 1.25rem; }
+
+  .quick-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .quick-pick { min-height: 52px; gap: 10px; padding-right: 8px; }
+  .quick-pick-art { flex-basis: 52px; width: 52px; height: 52px; }
+  .quick-pick-title { font-size: 0.85rem; }
+  .quick-pick-meta { display: none; }
+  .quick-pick-play { display: none; }
   .home-quick-play-btn { width: 100%; }
 
   /* Player bar: track and controls on one row, progress below, tabs last */

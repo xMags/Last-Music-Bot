@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=22" />
+    <link rel="stylesheet" href="/styles.css?v=23" />
   </head>
   <body>
 
@@ -193,6 +193,38 @@
 
             <!-- Home Shelves Container (hidden during search) -->
             <div id="homeShelvesContainer">
+              <!-- Quick picks: one tap plays a whole collection -->
+              <section class="quick-picks hidden" id="quickPicks" aria-label="Quick picks">
+                <div class="quick-pick-grid" id="quickPickGrid"></div>
+              </section>
+
+              <!-- This week's listening -->
+              <section class="home-stats hidden" id="homeStats" aria-label="Your week in music">
+                <div class="home-stat">
+                  <span class="home-stat-value" id="statPlays">0</span>
+                  <span class="home-stat-label">plays this week</span>
+                </div>
+                <div class="home-stat">
+                  <span class="home-stat-value" id="statTracks">0</span>
+                  <span class="home-stat-label">different songs</span>
+                </div>
+                <div class="home-stat">
+                  <span class="home-stat-value" id="statTime">0 min</span>
+                  <span class="home-stat-label">listened, roughly</span>
+                </div>
+                <div class="home-stat home-stat-artist">
+                  <span class="home-stat-value truncate" id="statArtist">-</span>
+                  <span class="home-stat-label">your top artist</span>
+                </div>
+              </section>
+
+              <!-- Your Mixes -->
+              <div class="home-shelf" id="shelfMixes">
+                <h3 class="shelf-title">Your mixes</h3>
+                <p class="shelf-subtitle">Made from the artists you play most</p>
+                <div class="shelf-carousel" id="carouselMixes"></div>
+              </div>
+
               <!-- Jump Back In Shelf -->
               <div class="home-shelf" id="shelfJumpBackIn">
                 <h3 class="shelf-title">Jump Back In</h3>
@@ -205,6 +237,16 @@
                 <h3 class="shelf-title">On Heavy Rotation</h3>
                 <p class="shelf-subtitle">Your most played this month</p>
                 <div class="shelf-carousel" id="carouselOnRotation"></div>
+              </div>
+
+              <!-- YouTube Music charts (loaded separately, one shelf per chart) -->
+              <div id="homeCharts" class="home-charts"></div>
+
+              <!-- Recently Liked Shelf -->
+              <div class="home-shelf" id="shelfRecentlyLiked">
+                <h3 class="shelf-title">Recently liked</h3>
+                <p class="shelf-subtitle">Songs you saved lately</p>
+                <div class="shelf-carousel" id="carouselRecentlyLiked"></div>
               </div>
 
               <!-- Rediscover Your Favorites Shelf -->
@@ -790,6 +832,6 @@
       </li>
     </template>
 
-    <script type="module" src="/app.js?v=27"></script>
+    <script type="module" src="/app.js?v=28"></script>
   </body>
 </html>
