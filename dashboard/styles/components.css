@@ -2744,11 +2744,12 @@ label.settings-row-title { cursor: pointer; }
 }
 
 /* Mood, genre and chart tiles: frosted glass with a soft glow of the tile's
-   colour and its icon (tileGlyphs.js) on a bright badge. Wide cards: as many
-   as fit at 230px or more, so they grow with the screen. --tile-accent is a
-   brighter, more saturated take on --tile-color where relative colours work. */
+   colour and its icon (tileGlyphs.js) on a bright badge. Three wide cards per
+   row (two on phones, in responsive.css), so 12 moods make four even rows.
+   --tile-accent is a brighter, more saturated take on --tile-color where
+   relative colours work. */
 .mood-grid {
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 .mood-tile {
