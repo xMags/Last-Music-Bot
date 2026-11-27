@@ -170,6 +170,16 @@ export class PlayerManager {
     await this.getRef(guildId).setBoundTextChannelId(channelId);
   }
 
+  async getUserDisplayName(userId: string): Promise<string | null> {
+    try {
+      // Cached by discord.js after the first fetch, so this is cheap on repeat calls.
+      const user = await this.discordClient.users.fetch(userId);
+      return user.globalName?.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
   async getSharedGuilds(userId: string): Promise<GuildInfo[]> {
     const guilds = this.discordClient.guilds.cache;
     const results: GuildInfo[] = [];

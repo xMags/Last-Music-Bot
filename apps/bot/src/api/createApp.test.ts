@@ -516,9 +516,22 @@ describe("createApp", () => {
       user: expect.objectContaining({
         userId: "user-a",
         username: "Alice",
+        displayName: null,
       }),
     });
     expect(meResponse.headers["cache-control"]).toBe("private, no-store, max-age=0");
+
+    const named = createApp({
+      controller: { ...createController([]), getUserDisplayName: async (userId: string) => (userId === "user-a" ? "Ally" : null) },
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      logger: createLogger(),
+    });
+    const namedMe = await request(named).get("/api/auth/me").set("Cookie", sessionCookie("user-a", "Alice"));
+    expect(namedMe.body.user).toEqual(expect.objectContaining({ username: "Alice", displayName: "Ally" }));
     expect(meResponse.headers.pragma).toBe("no-cache");
 
     const logoutResponse = await request(app)
@@ -1888,7 +1901,7 @@ describe("createApp", () => {
       encodedTrack: `encoded-${id}`, identifier: id, title: `Song ${id}`, author: "Neon Harbor",
       durationMs: 200_000, uri: null, artworkUrl: null, sourceName: "youtube", isStream: false,
     });
-    for (const id of ["a", "b", "c", "a"]) {
+    for (const id of ["a", "b", "c", "d", "e", "a"]) {
       libraryStore.addHistoryTrack("user-a", "guild", makeTrack(id));
     }
     const charts = [{ id: "global", title: "Top songs worldwide", tracks: [makeTrack("chart-1")] }];
@@ -1908,9 +1921,9 @@ describe("createApp", () => {
       .set("Cookie", sessionCookie("user-a", "Alice"));
     expect(home.status).toBe(200);
     expect(home.body.mixes).toEqual([
-      expect.objectContaining({ artist: "Neon Harbor", tracks: expect.any(Array) }),
+      expect.objectContaining({ id: "daily-1", kind: "daily", title: "Daily Mix 1", description: "Neon Harbor" }),
     ]);
-    expect(home.body.mixes[0].tracks[0].identifier).toBe("a");
+    expect(home.body.mixes[0].tracks.map((track: { identifier: string }) => track.identifier).sort()).toEqual(["a", "b", "c", "d", "e"]);
     expect(home.body.recentlyLiked).toEqual([]);
     expect(home.body.likedCount).toBe(0);
 

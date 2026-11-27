@@ -10,7 +10,7 @@ import {
   queueSchema,
   type AppRouteContext,
 } from "../createAppContext";
-import { buildArtistMixes } from "../../library/homeInsights";
+import { AutoMixService } from "../../library/autoMixService";
 import { topSearchArtists } from "../../youtube/searchArtists";
 import { HOME_MOODS } from "../../youtube/youtubeDiscoveryService";
 
@@ -24,7 +24,6 @@ const queueMoveSchema = z.object({
 const repeatSchema = z.object({ mode: z.enum(["off", "all", "one"], { message: "Repeat must be off, all or one." }) });
 
 // Mixes come from the last 90 days of plays.
-const MIX_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 
 export function registerPlaybackRoutes(context: AppRouteContext): void {
   const {
@@ -43,6 +42,8 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     beginAudit,
     updateAuditEvent,
   } = context;
+  // Daily auto mixes; Deep Cuts uses YouTube Music artist songs when available.
+  const autoMixes = new AutoMixService(libraryStore, options.youtubeDiscovery ?? null, options.logger);
 
   app.get(
     "/api/health",
@@ -448,9 +449,7 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
       const userId = request.user!.userId;
       const guildId = getOptionalGuildId(request) ?? "";
 
-      const now = Date.now();
       const liked = libraryStore.getLikedTracks(userId);
-      const recentPlays = libraryStore.getHistorySince(userId, new Date(now - MIX_WINDOW_MS).toISOString());
 
       response.json({
         jumpBackIn: libraryStore.getRecentUniqueHistory(userId, 12),
@@ -458,8 +457,10 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
         rediscover: libraryStore.getRediscoverTracks(userId, 12),
         trending: guildId ? libraryStore.getServerTrending(userId, guildId, 12) : [],
         recentlyLiked: liked.slice(0, 12).map((item) => ({ track: item.track, addedAt: item.addedAt })),
+        // New to the library by any route: a first play, a like or a playlist add.
+        recentlyAdded: libraryStore.getRecentlyAddedTracks(userId, 24),
         likedCount: liked.length,
-        mixes: buildArtistMixes(recentPlays, liked.map((item) => item.track)),
+        mixes: autoMixes.getMixes(userId),
       });
     }),
   );
