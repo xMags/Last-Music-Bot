@@ -218,21 +218,54 @@ function parseYouTubeMusicCharts(value: string): { known: YouTubeMusicChartSetti
   };
 }
 
+/** Secrets shorter than this are accepted with a warning, not refused, so existing installs keep starting. */
+export const RECOMMENDED_SECRET_LENGTH = 32;
+const GENERATE_SECRET_HINT = "Generate one with `openssl rand -hex 32`.";
+
+/** Sample values from docs and .env templates; a secret set to one of these counts as unset. */
+const PLACEHOLDER_SECRETS = new Set([
+  "change-me-in-production",
+  "change_me_in_production",
+  "change-me",
+  "change_me",
+  "changeme",
+  "replace_me",
+  "replace-me",
+  "change_this_password",
+  "change_this_cipher_token",
+  "secret",
+  "password",
+]);
+
+export function isPlaceholderSecret(value: string | null | undefined): boolean {
+  return Boolean(value) && PLACEHOLDER_SECRETS.has(String(value).trim().toLowerCase());
+}
+
+/** A secret, or null when it is missing or still a sample value. */
+function realSecret(value: string | undefined): string | null {
+  return value && !isPlaceholderSecret(value) ? value : null;
+}
+
 export function loadConfig(): AppConfig {
   const env = envSchema.parse(process.env);
   const youtubeMusicCharts = parseYouTubeMusicCharts(env.YOUTUBE_MUSIC_CHARTS);
-  const legacyJwtSecret = env.JWT_SECRET ?? null;
-  const sessionSigningKey = env.SESSION_SIGNING_KEY ?? legacyJwtSecret ?? "change-me-in-production";
-  const dataEncryptionKey = env.DATA_ENCRYPTION_KEY ?? legacyJwtSecret ?? "change-me-in-production";
+  // A sample value is never used as a key: anyone who has read the template knows it.
+  const legacyJwtSecret = realSecret(env.JWT_SECRET);
+  const configuredSessionKey = realSecret(env.SESSION_SIGNING_KEY) ?? legacyJwtSecret;
+  const configuredDataKey = realSecret(env.DATA_ENCRYPTION_KEY) ?? legacyJwtSecret;
   const auditLogRoot = path.resolve(path.dirname(env.LIBRARY_SQLITE_PATH), "audit");
 
-  if (env.NODE_ENV === "production" && sessionSigningKey === "change-me-in-production") {
-    throw new Error("SESSION_SIGNING_KEY or JWT_SECRET must be set to a non-default value in production.");
+  if (env.NODE_ENV === "production" && !configuredSessionKey) {
+    throw new Error(`SESSION_SIGNING_KEY must be set to your own secret in production (it is missing or a sample value). ${GENERATE_SECRET_HINT}`);
   }
 
-  if (env.NODE_ENV === "production" && dataEncryptionKey === "change-me-in-production") {
-    throw new Error("DATA_ENCRYPTION_KEY or JWT_SECRET must be set to a non-default value in production.");
+  if (env.NODE_ENV === "production" && !configuredDataKey) {
+    throw new Error(`DATA_ENCRYPTION_KEY must be set to your own secret in production (it is missing or a sample value). ${GENERATE_SECRET_HINT}`);
   }
+
+  // Outside production (local development) a fixed sample key is allowed, with a warning.
+  const sessionSigningKey = configuredSessionKey ?? "change-me-in-production";
+  const dataEncryptionKey = configuredDataKey ?? "change-me-in-production";
 
   const allowedVoiceChannelIds = parseCsvIds(env.DISCORD_ALLOWED_VOICE_CHANNEL_IDS);
 
@@ -258,9 +291,9 @@ export function loadConfig(): AppConfig {
     librarySqlitePath: env.LIBRARY_SQLITE_PATH,
     discordClientSecret: env.DISCORD_CLIENT_SECRET,
     sessionSigningKey,
-    sessionSigningKeyPrevious: env.SESSION_SIGNING_KEY_PREVIOUS ?? null,
+    sessionSigningKeyPrevious: realSecret(env.SESSION_SIGNING_KEY_PREVIOUS),
     dataEncryptionKey,
-    dataEncryptionKeyPrevious: env.DATA_ENCRYPTION_KEY_PREVIOUS ?? null,
+    dataEncryptionKeyPrevious: realSecret(env.DATA_ENCRYPTION_KEY_PREVIOUS),
     jwtSecret: legacyJwtSecret,
     backupRoot: env.BACKUP_ROOT,
     backupIntervalMinutes: env.BACKUP_INTERVAL_MINUTES,
@@ -273,15 +306,6 @@ export function loadConfig(): AppConfig {
   };
 }
 
-function isDefaultSecretValue(value: string | null | undefined): boolean {
-  if (!value) {
-    return false;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  return normalized === "change-me-in-production" || normalized === "replace_me";
-}
-
 export function getOperationalWarnings(config: AppConfig): string[] {
   const warnings: string[] = [];
 
@@ -289,12 +313,20 @@ export function getOperationalWarnings(config: AppConfig): string[] {
     warnings.push(`YOUTUBE_MUSIC_CHARTS has unknown names, ignored: ${config.unknownYouTubeMusicCharts.join(", ")}.`);
   }
 
-  if (isDefaultSecretValue(config.sessionSigningKey)) {
+  if (isPlaceholderSecret(config.sessionSigningKey)) {
     warnings.push("SESSION_SIGNING_KEY is still using a sample value.");
+  } else if (config.sessionSigningKey.length < RECOMMENDED_SECRET_LENGTH) {
+    warnings.push(`SESSION_SIGNING_KEY is shorter than ${RECOMMENDED_SECRET_LENGTH} characters and could be guessed. ${GENERATE_SECRET_HINT}`);
   }
 
-  if (isDefaultSecretValue(config.dataEncryptionKey)) {
+  if (isPlaceholderSecret(config.dataEncryptionKey)) {
     warnings.push("DATA_ENCRYPTION_KEY is still using a sample value.");
+  } else if (config.dataEncryptionKey.length < RECOMMENDED_SECRET_LENGTH) {
+    warnings.push(`DATA_ENCRYPTION_KEY is shorter than ${RECOMMENDED_SECRET_LENGTH} characters and could be guessed. ${GENERATE_SECRET_HINT}`);
+  }
+
+  if (isPlaceholderSecret(config.lavalinkPassword)) {
+    warnings.push("LAVALINK_PASSWORD is still using a sample value. It is only reachable inside the Docker network by default, but set your own.");
   }
 
   if (config.sessionSigningKey === config.dataEncryptionKey) {
