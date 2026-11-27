@@ -1951,9 +1951,10 @@ describe("createApp", () => {
       .get("/api/home/suggestions?guildId=guild")
       .set("Cookie", sessionCookie("user-a", "Alice"));
     expect(home.status).toBe(200);
-    expect(home.body.mixes).toEqual([
+    expect(home.body.mixes).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "daily-1", kind: "daily", title: "Daily Mix 1", description: "Neon Harbor" }),
-    ]);
+      expect.objectContaining({ id: "justadded", kind: "justadded" }),
+    ]));
     expect(home.body.mixes[0].tracks.map((track: { identifier: string }) => track.identifier).sort()).toEqual(["a", "b", "c", "d", "e"]);
     expect(home.body.recentlyLiked).toEqual([]);
     expect(home.body.likedCount).toBe(0);

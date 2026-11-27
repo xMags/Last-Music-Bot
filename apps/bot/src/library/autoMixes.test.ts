@@ -157,8 +157,9 @@ describe("AutoMixService", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const second = service.getMixes("user-a");
 
-    expect(first.map((mix) => mix.id)).toEqual(["daily-1"]);
-    expect(second.map((mix) => mix.id)).toEqual(["daily-1", "deepcuts"]);
+    expect(first.map((mix) => mix.id)).not.toContain("deepcuts");
+    expect(first.map((mix) => mix.id)).toEqual(expect.arrayContaining(["daily-1", "loop", "throwback", "justadded"]));
+    expect(second.map((mix) => mix.id)).toEqual([...first.slice(0, -2).map((mix) => mix.id), "deepcuts", "throwback", "justadded"]);
     expect(second[0]!.tracks).toEqual(first[0]!.tracks);
     expect(artistSongs.getArtistMix).toHaveBeenCalledTimes(1);
   });

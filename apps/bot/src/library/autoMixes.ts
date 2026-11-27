@@ -11,9 +11,12 @@ import { creditedArtists } from "../youtube/youtubeChartsService";
  *  - Throwbacks: songs played a lot months ago and not lately.
  *  - Deep Cuts (built by AutoMixService): songs by the listener's top artists
  *    they have never played.
+ *  - Just Added: the newest songs in the library.
+ * On Loop and Throwbacks fall back to the whole library when the listening
+ * history is too short for them, so every listener gets all of them.
  */
 
-export type AutoMixKind = "daily" | "loop" | "throwback" | "deepcuts";
+export type AutoMixKind = "daily" | "loop" | "throwback" | "deepcuts" | "justadded";
 
 export type AutoMix = {
   /** Stable within a day, so the dashboard can key on it and open it again. */
@@ -301,11 +304,16 @@ export function buildLoopMix(plays: Play[], now: number): AutoMix | null {
   const since = now - LOOP_WINDOW_DAYS * DAY_MS;
   const recent = plays.filter((play) => (Date.parse(play.playedAt) || 0) >= since);
   const { songs } = collectStats(recent, []);
-  const tracks = [...songs.values()]
+  const byPlays = (left: SongStats, right: SongStats) => right.plays - left.plays || right.lastPlayedAt - left.lastPlayedAt;
+  let tracks = [...songs.values()]
     .filter((song) => song.plays >= LOOP_MIN_PLAYS)
-    .sort((left, right) => right.plays - left.plays || right.lastPlayedAt - left.lastPlayedAt)
+    .sort(byPlays)
     .slice(0, AUTO_MIX_LENGTH)
     .map((song) => song.track);
+  if (tracks.length < MIN_MIX_TRACKS) {
+    // Too few repeats this month: the most played songs of all.
+    tracks = [...collectStats(plays, []).songs.values()].sort(byPlays).slice(0, DAILY_MIX_TARGET).map((song) => song.track);
+  }
   if (tracks.length < MIN_MIX_TRACKS) return null;
   return { id: "loop", kind: "loop", title: "On Loop", description: "The songs you keep coming back to", tracks };
 }
@@ -326,7 +334,20 @@ export function buildThrowbackMix(plays: Play[], now: number, day: string): Auto
   const candidates = [...songs.values()].filter(
     (song) => song.plays >= THROWBACK_MIN_PLAYS && !playedLately.has(trackKey(song.track)),
   );
-  if (candidates.length < MIN_MIX_TRACKS) return null;
+  if (candidates.length < MIN_MIX_TRACKS) {
+    // No old favourites yet: the songs the library started with.
+    const firsts = new Map<string, { track: TrackSummary; at: number }>();
+    for (const play of plays) {
+      if (play.track.isStream) continue;
+      const at = Date.parse(play.playedAt) || 0;
+      const key = trackKey(play.track);
+      const known = firsts.get(key);
+      if (!known || at < known.at) firsts.set(key, { track: play.track, at });
+    }
+    const earliest = [...firsts.values()].sort((left, right) => left.at - right.at).slice(0, DAILY_MIX_TARGET).map((entry) => entry.track);
+    if (earliest.length < MIN_MIX_TRACKS) return null;
+    return { id: "throwback", kind: "throwback", title: "Throwbacks", description: "Where your library started", tracks: earliest };
+  }
   return {
     id: "throwback",
     kind: "throwback",
@@ -334,6 +355,23 @@ export function buildThrowbackMix(plays: Play[], now: number, day: string): Auto
     description: "Old favourites you haven't played in a while",
     tracks: pickSongs(candidates, day, "throwback"),
   };
+}
+
+/** Just Added: songs by when they first came into the library (a first play or a like), newest first. */
+export function buildJustAddedMix(plays: Play[], liked: Array<{ track: TrackSummary; addedAt: string }>): AutoMix | null {
+  const firsts = new Map<string, { track: TrackSummary; at: number }>();
+  const note = (track: TrackSummary, iso: string) => {
+    if (track.isStream) return;
+    const at = Date.parse(iso) || 0;
+    const key = trackKey(track);
+    const known = firsts.get(key);
+    if (!known || at < known.at) firsts.set(key, { track, at });
+  };
+  for (const play of plays) note(play.track, play.playedAt);
+  for (const item of liked) note(item.track, item.addedAt);
+  const tracks = [...firsts.values()].sort((left, right) => right.at - left.at).slice(0, DAILY_MIX_TARGET).map((entry) => entry.track);
+  if (tracks.length < MIN_MIX_TRACKS) return null;
+  return { id: "justadded", kind: "justadded", title: "Just Added", description: "The newest songs in your library", tracks };
 }
 
 /** The artists a listener plays most, for Deep Cuts. */
