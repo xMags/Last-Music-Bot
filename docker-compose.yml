@@ -1,8 +1,10 @@
 services:
   # Decodes YouTube's scrambled stream URLs for the Lavalink YouTube plugin.
   # Reachable only on the compose network; Lavalink authenticates with YT_CIPHER_TOKEN.
+  # Pinned to a tested build (the project publishes only "master"). YouTube changes
+  # often; if playback breaks, see "Updating pinned images" in the README.
   yt-cipher:
-    image: ghcr.io/kikkia/yt-cipher:master
+    image: ghcr.io/kikkia/yt-cipher:master@sha256:0e4b6dded97558c28421fcb592afffa5b2b27718f8a2c15c1f95c3cc46f98eb3
     container_name: last-music-bot-yt-cipher
     init: true
     restart: unless-stopped
@@ -12,8 +14,9 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # Pinned to an exact release, so an upstream update never changes a running install.
   lavalink:
-    image: ghcr.io/lavalink-devs/lavalink:4-alpine
+    image: ghcr.io/lavalink-devs/lavalink:4.2.2-alpine@sha256:96be2be7ee50d35a9bd42c8c7b99e2a4b741f09123066c1ebb9e014dd7db204d
     container_name: last-music-bot-lavalink
     init: true
     restart: unless-stopped
