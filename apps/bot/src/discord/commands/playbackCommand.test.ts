@@ -49,7 +49,7 @@ describe("playback slash commands", () => {
 
     expect(manager.skip).not.toHaveBeenCalled();
     expect(interaction.editReply).toHaveBeenCalledWith(
-      "You must be in the same voice channel as the bot to use that command.",
+      "You must be in the same voice channel as the bot to control playback.",
     );
   });
 
@@ -60,7 +60,7 @@ describe("playback slash commands", () => {
     await pauseCommand.execute(interaction as any, manager as any, createLog() as any);
 
     expect(manager.pause).not.toHaveBeenCalled();
-    expect(interaction.editReply).toHaveBeenCalledWith("Join the bot's voice channel to use that command.");
+    expect(interaction.editReply).toHaveBeenCalledWith("Join the bot's voice channel to control playback.");
   });
 
   it("lets a server admin control playback from outside the channel", async () => {
