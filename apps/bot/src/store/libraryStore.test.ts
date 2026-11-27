@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LibraryStore } from "./libraryStore";
 
@@ -147,6 +147,36 @@ describe("LibraryStore", () => {
     });
     expect(result.has(empty)).toBe(false);
     expect(result.has(someoneElse)).toBe(false);
+  });
+
+  it("lists songs by when they first came into the library: a play, a like or a playlist add", () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-library-"));
+    store = new LibraryStore(path.join(tempDir, "library.db"));
+    store.initialize();
+    const song = (id: string, isStream = false) => ({ ...sampleTrack, encodedTrack: `encoded-${id}`, identifier: id, title: `Song ${id}`, isStream });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-01T10:00:00.000Z"));
+      store.addHistoryTrack("user-a", "guild", song("played-long-ago"));
+      vi.setSystemTime(new Date("2026-11-10T10:00:00.000Z"));
+      const playlistId = store.createPlaylist("user-a", "Mix");
+      store.addTrackToPlaylist("user-a", playlistId, song("from-playlist"));
+      vi.setSystemTime(new Date("2026-11-20T10:00:00.000Z"));
+      store.addLikedTrack("user-a", song("liked-only"));
+      store.addHistoryTrack("user-a", "guild", song("live", true));
+      vi.setSystemTime(new Date("2026-11-25T10:00:00.000Z"));
+      // Liking an old song does not make it new to the library.
+      store.addLikedTrack("user-a", song("played-long-ago"));
+      store.addHistoryTrack("user-b", "guild", song("someone-elses"));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const added = store.getRecentlyAddedTracks("user-a");
+
+    expect(added.map((item) => item.track.identifier)).toEqual(["liked-only", "from-playlist", "played-long-ago"]);
+    expect(added[2]?.addedAt).toBe("2026-11-01T10:00:00.000Z");
   });
 
   it("builds unique Spotify import names when unrelated playlists already exist", () => {

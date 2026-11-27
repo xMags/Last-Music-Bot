@@ -686,6 +686,10 @@ export class LibraryStore {
     return this.historyRepository.getRediscoverTracks(userId, limit);
   }
 
+  getRecentlyAddedTracks(userId: string, limit = 24): { track: TrackSummary; addedAt: string }[] {
+    return this.historyRepository.getRecentlyAddedTracks(userId, limit);
+  }
+
   /** "Server Trending" – popular tracks in a guild by OTHER users */
   getServerTrending(userId: string, guildId: string, limit = 12): { track: TrackSummary; playCount: number }[] {
     return this.historyRepository.getServerTrending(userId, guildId, limit);

@@ -94,6 +94,47 @@ export class LibraryHistoryRepository {
     }));
   }
 
+  /**
+   * Songs by when they first came into the user's library, newest first:
+   * the earliest of their first play, their like, and their first add to one
+   * of the user's playlists. Live streams are left out.
+   */
+  getRecentlyAddedTracks(userId: string, limit = 24): { track: TrackSummary; addedAt: string }[] {
+    const firsts = this.db
+      .prepare(`
+        SELECT identifier, MIN(added_at) AS addedAt FROM (
+          SELECT identifier, played_at AS added_at FROM history_tracks
+            WHERE user_id = ? AND identifier IS NOT NULL AND is_stream = 0
+          UNION ALL
+          SELECT identifier, added_at FROM liked_tracks
+            WHERE user_id = ? AND identifier IS NOT NULL AND is_stream = 0
+          UNION ALL
+          SELECT i.identifier, i.added_at FROM playlist_items i
+            INNER JOIN playlists p ON p.id = i.playlist_id
+            WHERE p.user_id = ? AND i.identifier IS NOT NULL AND i.is_stream = 0
+        )
+        GROUP BY identifier
+        ORDER BY addedAt DESC
+        LIMIT ?
+      `)
+      .all(userId, userId, userId, limit) as Array<{ identifier: string; addedAt: string }>;
+
+    // The song's details from its newest copy: a like, then a play, then a playlist entry.
+    const fromLiked = this.db.prepare("SELECT * FROM liked_tracks WHERE user_id = ? AND identifier = ? LIMIT 1");
+    const fromHistory = this.db.prepare("SELECT * FROM history_tracks WHERE user_id = ? AND identifier = ? ORDER BY id DESC LIMIT 1");
+    const fromPlaylist = this.db.prepare(`
+      SELECT i.* FROM playlist_items i INNER JOIN playlists p ON p.id = i.playlist_id
+      WHERE p.user_id = ? AND i.identifier = ? ORDER BY i.id DESC LIMIT 1
+    `);
+
+    return firsts.flatMap(({ identifier, addedAt }) => {
+      const row = (fromLiked.get(userId, identifier) ?? fromHistory.get(userId, identifier) ?? fromPlaylist.get(userId, identifier)) as
+        | HistoryTrackRow
+        | undefined;
+      return row ? [{ track: rowToTrack(row), addedAt }] : [];
+    });
+  }
+
   getRediscoverTracks(userId: string, limit = 12): { track: TrackSummary }[] {
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const rows = this.db

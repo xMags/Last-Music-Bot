@@ -183,7 +183,9 @@ export function registerAuthRoutes(context: AppRouteContext): void {
         return;
       }
 
-      response.json({ authenticated: true, user: payload });
+      // Discord's display name, so the dashboard can greet people the way their friends see them.
+      const displayName = (await controller.getUserDisplayName?.(payload.userId)) ?? null;
+      response.json({ authenticated: true, user: { ...payload, displayName } });
     }),
   );
 

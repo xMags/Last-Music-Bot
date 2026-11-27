@@ -151,6 +151,8 @@ export interface MusicController {
   moveQueueItem(from: number, to: number, encodedTrack: string, guildId?: string): Promise<PlayerStateResponse>;
   setBoundTextChannelId(channelId: string, guildId?: string): Promise<void>;
   getSharedGuilds(userId: string): Promise<GuildInfo[]>;
+  /** The Discord display name a user chose, or null when they have none or it can't be fetched. */
+  getUserDisplayName?(userId: string): Promise<string | null>;
   /** Text and voice channels the bot can see in a server, sorted by name. */
   getGuildChannels?(guildId: string): Promise<GuildChannelsResponse>;
 }
