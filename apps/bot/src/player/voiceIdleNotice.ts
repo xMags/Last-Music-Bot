@@ -1,5 +1,6 @@
 import type { Client } from "discord.js";
 
+import { buildNoticeCard, cardMessage } from "../discord/cardDesign";
 import type { Logger } from "../logger";
 import { fetchGuildTextChannel } from "./guildTextChannel";
 import { VOICE_IDLE_LEAVE_MS } from "./voiceIdleMonitor";
@@ -27,9 +28,16 @@ export async function postVoiceIdleLeaveNotice(options: VoiceIdleNoticeOptions):
     }
 
     const minutes = Math.round(VOICE_IDLE_LEAVE_MS / 60_000);
-    await channel.send({
-      content: `Left <#${voiceChannelId}> because nobody was listening for ${minutes} minutes. Use /connect to bring me back.`,
+    const notice = buildNoticeCard({
+      section: "Voice",
+      title: "Left the voice channel",
+      message: [
+        `Nobody was listening in <#${voiceChannelId}> for ${minutes} minutes.`,
+        "Use /connect to bring me back.",
+      ].join("\n"),
+      tone: "idle",
     });
+    await channel.send(cardMessage(notice));
   } catch (error) {
     log.error("Failed to post the inactivity leave notice.", {
       guildId,

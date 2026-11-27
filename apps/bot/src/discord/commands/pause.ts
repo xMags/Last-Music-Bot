@@ -4,6 +4,9 @@ export const pauseCommand = createPlaybackCommand({
   name: "pause",
   description: "Pause the current track.",
   run: (playerManager, guildId) => playerManager.pause(guildId),
-  successReply: "Paused playback. ⏸️ Use /resume to continue.",
+  successTitle: "Paused",
+  successReply: "Paused playback. Use /resume to continue.",
+  successTone: "paused",
+  failureTitle: "Couldn't pause",
   failureReply: "Couldn't pause right now. Try again.",
 });

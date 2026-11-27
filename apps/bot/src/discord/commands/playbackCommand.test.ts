@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { MessageFlags } from "discord.js";
+
 import { ConflictError } from "../../api/errors";
+import { cardText, hasFlag } from "../testing/cardPayload";
 import { pauseCommand } from "./pause";
 import { resumeCommand } from "./resume";
 import { skipCommand } from "./skip";
@@ -38,7 +41,9 @@ describe("playback slash commands", () => {
     await resumeCommand.execute(interaction as any, manager as any, createLog() as any);
 
     expect(manager.resume).toHaveBeenCalledWith("guild-1");
-    expect(interaction.editReply).toHaveBeenCalledWith("Resumed playback. ▶️");
+    const reply = interaction.editReply.mock.calls[0]?.[0];
+    expect(cardText(reply)).toContain("Resumed playback.");
+    expect(hasFlag(reply, MessageFlags.IsComponentsV2)).toBe(true);
   });
 
   it("refuses a member who is in another voice channel", async () => {
@@ -48,9 +53,7 @@ describe("playback slash commands", () => {
     await skipCommand.execute(interaction as any, manager as any, createLog() as any);
 
     expect(manager.skip).not.toHaveBeenCalled();
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "You must be in the same voice channel as the bot to control playback.",
-    );
+    expect(cardText(interaction.editReply.mock.calls[0]?.[0])).toContain("You must be in the same voice channel as the bot to control playback.");
   });
 
   it("refuses a member who is not in voice at all", async () => {
@@ -60,7 +63,7 @@ describe("playback slash commands", () => {
     await pauseCommand.execute(interaction as any, manager as any, createLog() as any);
 
     expect(manager.pause).not.toHaveBeenCalled();
-    expect(interaction.editReply).toHaveBeenCalledWith("Join the bot's voice channel to control playback.");
+    expect(cardText(interaction.editReply.mock.calls[0]?.[0])).toContain("Join the bot's voice channel to control playback.");
   });
 
   it("lets a server admin control playback from outside the channel", async () => {
@@ -79,7 +82,7 @@ describe("playback slash commands", () => {
     await pauseCommand.execute(interaction as any, manager as any, createLog() as any);
 
     expect(manager.pause).not.toHaveBeenCalled();
-    expect(interaction.editReply).toHaveBeenCalledWith("The bot is not connected to a voice channel.");
+    expect(cardText(interaction.editReply.mock.calls[0]?.[0])).toContain("The bot is not connected to a voice channel.");
   });
 
   it("shows a user-facing error as is", async () => {
@@ -89,7 +92,7 @@ describe("playback slash commands", () => {
 
     await resumeCommand.execute(interaction as any, manager as any, createLog() as any);
 
-    expect(interaction.editReply).toHaveBeenCalledWith("Nothing is currently paused.");
+    expect(cardText(interaction.editReply.mock.calls[0]?.[0])).toContain("Nothing is currently paused.");
   });
 
   it("hides internal error text and logs it instead", async () => {
@@ -100,7 +103,7 @@ describe("playback slash commands", () => {
 
     await skipCommand.execute(interaction as any, manager as any, log as any);
 
-    expect(interaction.editReply).toHaveBeenCalledWith("Couldn't skip right now. Try again.");
+    expect(cardText(interaction.editReply.mock.calls[0]?.[0])).toContain("Couldn't skip right now. Try again.");
     expect(log.warn).toHaveBeenCalledWith("Slash command failed.", expect.objectContaining({
       command: "skip",
       error: "Lavalink node main returned 500 at http://lavalink:2333",

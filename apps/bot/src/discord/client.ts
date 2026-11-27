@@ -1,4 +1,6 @@
-import { Client, GatewayIntentBits } from "discord.js";
+import { Client, GatewayIntentBits, type InteractionReplyOptions } from "discord.js";
+
+import { buildNoticeCard, cardReply } from "./cardDesign";
 
 export function createDiscordClient(): Client {
   return new Client({
@@ -31,6 +33,11 @@ import { DiscordAdminPanelController } from "./adminPanel";
 import { DiscordControlPanelController } from "./controlPanel";
 import { PlayerManager } from "../player/playerManager";
 import { Logger } from "../logger";
+
+/** A private error card for failures the command or panel did not handle itself. */
+function failureReply(section: string, title: string, message: string): InteractionReplyOptions {
+  return cardReply(buildNoticeCard({ section, title, message, tone: "danger" }), "ephemeral");
+}
 
 export async function registerCommands(client: Client, manager: PlayerManager, log: Logger): Promise<void> {
   if (!client.application) return;
@@ -67,7 +74,9 @@ export async function registerCommands(client: Client, manager: PlayerManager, l
       } catch (error) {
         log.error("Error handling Discord control panel interaction.", { error });
         if (!interaction.replied && !interaction.deferred) {
-          await interaction.reply({ content: "An error occurred while handling the control panel.", ephemeral: true });
+          await interaction.reply(
+            failureReply("Control panel", "Something went wrong", "An error occurred while handling the control panel."),
+          );
         }
         return;
       }
@@ -82,7 +91,9 @@ export async function registerCommands(client: Client, manager: PlayerManager, l
       } catch (error) {
         log.error("Error handling admin panel interaction.", { error });
         if (!interaction.replied && !interaction.deferred) {
-          await interaction.reply({ content: "An error occurred while handling the admin panel.", ephemeral: true });
+          await interaction.reply(
+            failureReply("Server settings", "Something went wrong", "An error occurred while handling the admin panel."),
+          );
         }
         return;
       }
@@ -99,10 +110,13 @@ export async function registerCommands(client: Client, manager: PlayerManager, l
     if (interaction.guildId && interaction.commandName !== "admin") {
       const lockedChannelId = manager.getCommandChannelId(interaction.guildId);
       if (lockedChannelId && interaction.channelId !== lockedChannelId) {
-        await interaction.reply({
-          content: `🚫 Bot commands are not allowed here. Please use <#${lockedChannelId}> instead.`,
-          ephemeral: true,
-        });
+        await interaction.reply(
+          failureReply(
+            "Commands",
+            "Wrong channel",
+            `Bot commands are not allowed here. Please use <#${lockedChannelId}> instead.`,
+          ),
+        );
         return;
       }
     }
@@ -120,7 +134,9 @@ export async function registerCommands(client: Client, manager: PlayerManager, l
     } catch (error) {
       log.error(`Error executing command ${interaction.commandName}`, { error });
       if (!interaction.replied && !interaction.deferred) {
-        await interaction.reply({ content: "An error occurred while executing this command.", ephemeral: true });
+        await interaction.reply(
+          failureReply("Commands", "Something went wrong", "An error occurred while executing this command."),
+        );
       }
     }
   });
