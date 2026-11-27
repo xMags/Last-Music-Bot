@@ -1,3 +1,5 @@
+import { makeActivatable } from "./activatable.js";
+
 export function createPlaylistsDomain({
   state,
   elements,
@@ -461,9 +463,6 @@ export function createPlaylistsDomain({
             <button class="history-btn like-action-btn">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
             </button>
-            <button class="history-btn queue-playlist-btn" title="Add to queue">
-              <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-            </button>
             <button class="history-btn remove-playlist-item-btn danger-icon-btn" title="Remove from playlist">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
@@ -506,7 +505,8 @@ export function createPlaylistsDomain({
           });
         }
 
-        row.querySelector(".queue-playlist-btn").addEventListener("click", async () => {
+        // Tapping the row queues the song.
+        makeActivatable(row, async () => {
           try {
             await api.postGuildJson("/api/queue", { encodedTrack: item.track.encodedTrack });
             await callbacks.refreshState();

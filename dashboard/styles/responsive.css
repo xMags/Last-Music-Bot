@@ -157,11 +157,9 @@
   .quick-pick-art { flex-basis: 52px; width: 52px; height: 52px; }
   .quick-pick-title { font-size: 0.85rem; }
   .quick-pick-meta { display: none; }
-  .quick-pick-play { display: none; }
 
-  .mood-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .mood-tile { min-height: 72px; padding: 12px; }
-  .mood-tile-name { font-size: 0.95rem; }
+  /* Phones: two tiles per row (sizes in components.css). */
+  .mood-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   /* Phone shelves: 142px cards, songs and mixes alike. */
   .shelf-card,
   .shelf-card.mix-card { flex-basis: 142px; width: 142px; }

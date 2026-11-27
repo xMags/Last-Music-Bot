@@ -1,7 +1,9 @@
 // The Browse page: YouTube Music charts, genre charts and moods as tiles.
 // Each tile opens its songs on the collection page.
 
-const CHART_COLORS = ["#1E5A6B", "#4A2A6B", "#6B2A45", "#2A4A6B", "#5A4A1E", "#1E5A3A"];
+import { chartGlyph, moodGlyph } from "./tileGlyphs.js";
+
+const CHART_COLORS =["#1E5A6B", "#4A2A6B", "#6B2A45", "#2A4A6B", "#5A4A1E", "#1E5A3A"];
 const GENRE_COLORS = ["#123A4A", "#4A1E36", "#1E3A2E", "#3A2E12", "#2A1E4A", "#1A2440", "#4A2A12"];
 
 export function createBrowseView({ api, callbacks }) {
@@ -13,7 +15,7 @@ export function createBrowseView({ api, callbacks }) {
     return Array.isArray(data?.tracks) ? data.tracks : [];
   }
 
-  function tile({ title, color, onOpen }) {
+  function tile({ title, color, glyph, onOpen }) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "mood-tile";
@@ -22,7 +24,7 @@ export function createBrowseView({ api, callbacks }) {
     const name = document.createElement("span");
     name.className = "mood-tile-name";
     name.textContent = title;
-    button.append(name);
+    button.append(glyph, name);
     button.addEventListener("click", onOpen);
     return button;
   }
@@ -44,6 +46,7 @@ export function createBrowseView({ api, callbacks }) {
   const chartTile = (id, title, color) => tile({
     title,
     color,
+    glyph: chartGlyph(title),
     onOpen: () => callbacks.openCollection({
       eyebrow: "YouTube Music chart",
       title,
@@ -67,6 +70,7 @@ export function createBrowseView({ api, callbacks }) {
       const moodTiles = (moods?.moods ?? []).map((mood) => tile({
         title: mood.title,
         color: mood.color,
+        glyph: moodGlyph(mood.id),
         onOpen: () => callbacks.openCollection({
           eyebrow: "Mood",
           title: mood.title,
