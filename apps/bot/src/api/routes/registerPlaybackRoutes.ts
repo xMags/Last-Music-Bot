@@ -3,6 +3,7 @@ import { z } from "zod";
 import { HttpError } from "../errors";
 import {
   asyncHandler,
+  getRouteParam,
   connectSchema,
   getOptionalGuildId,
   queueBatchSchema,
@@ -303,7 +304,7 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     requireAuth,
     requireGuildControlAccess,
     asyncHandler(async (request, response) => {
-      const index = Number.parseInt(request.params.index, 10);
+      const index = Number.parseInt(getRouteParam(request, "index"), 10);
       updateAuditEvent(request, {
         actor: {
           userId: request.user!.userId,
@@ -327,7 +328,7 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     requireAuth,
     requireGuildControlAccess,
     asyncHandler(async (request, response) => {
-      const index = Number.parseInt(request.params.index, 10);
+      const index = Number.parseInt(getRouteParam(request, "index"), 10);
       updateAuditEvent(request, {
         actor: {
           userId: request.user!.userId,
@@ -352,7 +353,7 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     requireAuth,
     requireGuildControlAccess,
     asyncHandler(async (request, response) => {
-      const index = Number.parseInt(request.params.index, 10);
+      const index = Number.parseInt(getRouteParam(request, "index"), 10);
       updateAuditEvent(request, {
         actor: {
           userId: request.user!.userId,

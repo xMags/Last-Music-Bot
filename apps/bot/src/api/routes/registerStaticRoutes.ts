@@ -15,7 +15,7 @@ export function registerStaticRoutes(context: AppRouteContext): void {
     }),
   );
 
-  app.get("*", (_request, response) => {
+  app.get("/{*splat}", (_request, response) => {
     response.sendFile(path.join(options.dashboardPath, "index.html"));
   });
 }

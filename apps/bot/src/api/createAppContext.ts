@@ -5,7 +5,7 @@ import express, { type CookieOptions, type ErrorRequestHandler, type Express, ty
 import jwt, { JsonWebTokenError, type JwtPayload as StandardJwtPayload, type SignOptions, type VerifyOptions } from "jsonwebtoken";
 import { ZodError, z } from "zod";
 
-import { HttpError } from "./errors";
+import { BadRequestError, HttpError } from "./errors";
 import { JsonlAuditLogger, type AuditPrimitive } from "../audit/jsonlAuditLogger";
 import type { RuntimeConfig } from "../config";
 import type { Logger } from "../logger";
@@ -161,6 +161,17 @@ export function asyncHandler(
   return (request, response, next) => {
     Promise.resolve(handler(request, response, next)).catch(next);
   };
+}
+
+// Express 5 types every route param as string | string[] (arrays come only
+// from wildcard segments). Named params like ":id" are single strings.
+export function getRouteParam(request: Request, name: string): string {
+  const value = request.params[name];
+  if (typeof value !== "string" || value.length === 0) {
+    throw new BadRequestError(`Missing route parameter "${name}".`);
+  }
+
+  return value;
 }
 
 export function getCookieValue(request: Request, name: string): string | null {

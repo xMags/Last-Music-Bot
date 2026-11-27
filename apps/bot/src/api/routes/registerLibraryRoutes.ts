@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   asyncHandler,
+  getRouteParam,
   likeSchema,
   playlistAddTrackSchema,
   playlistCreateSchema,
@@ -44,7 +45,7 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     "/api/liked/:id",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const id = Number.parseInt(request.params.id, 10);
+      const id = Number.parseInt(getRouteParam(request, "id"), 10);
       response.json({ ok: libraryStore.removeLikedTrack(request.user!.userId, id) });
     }),
   );
@@ -148,7 +149,7 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     }),
     requireAuth,
     asyncHandler(async (request, response) => {
-      const id = Number.parseInt(request.params.id, 10);
+      const id = Number.parseInt(getRouteParam(request, "id"), 10);
       updateAuditEvent(request, {
         actor: {
           userId: request.user!.userId,
@@ -166,7 +167,7 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     "/api/playlists/:id/tracks",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const id = Number.parseInt(request.params.id, 10);
+      const id = Number.parseInt(getRouteParam(request, "id"), 10);
       response.json({ tracks: libraryStore.getPlaylistTracks(request.user!.userId, id) });
     }),
   );
@@ -175,7 +176,7 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     "/api/playlists/:id/tracks",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const playlistId = Number.parseInt(request.params.id, 10);
+      const playlistId = Number.parseInt(getRouteParam(request, "id"), 10);
       const body = playlistAddTrackSchema.parse(request.body);
       const itemId = libraryStore.addTrackToPlaylist(request.user!.userId, playlistId, toTrackSummary(body));
 
@@ -192,8 +193,8 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     "/api/playlists/:playlistId/tracks/:itemId",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const playlistId = Number.parseInt(request.params.playlistId, 10);
-      const itemId = Number.parseInt(request.params.itemId, 10);
+      const playlistId = Number.parseInt(getRouteParam(request, "playlistId"), 10);
+      const itemId = Number.parseInt(getRouteParam(request, "itemId"), 10);
       response.json({ ok: libraryStore.removeTrackFromPlaylist(request.user!.userId, playlistId, itemId) });
     }),
   );

@@ -1,4 +1,4 @@
-import { asyncHandler, settingsSchema, type AppRouteContext } from "../createAppContext";
+import { asyncHandler, getRouteParam, settingsSchema, type AppRouteContext } from "../createAppContext";
 
 export function registerGuildRoutes(context: AppRouteContext): void {
   const { app, controller, libraryStore, requireAuth, beginAudit, updateAuditEvent } = context;
@@ -15,7 +15,7 @@ export function registerGuildRoutes(context: AppRouteContext): void {
     "/api/guilds/:guildId/settings",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const { guildId } = request.params;
+      const guildId = getRouteParam(request, "guildId");
       const guild = (await controller.getSharedGuilds(request.user!.userId)).find((entry) => entry.id === guildId);
 
       if (!guild) {
@@ -40,7 +40,7 @@ export function registerGuildRoutes(context: AppRouteContext): void {
     }),
     requireAuth,
     asyncHandler(async (request, response) => {
-      const { guildId } = request.params;
+      const guildId = getRouteParam(request, "guildId");
       updateAuditEvent(request, {
         actor: {
           userId: request.user!.userId,
@@ -83,7 +83,7 @@ export function registerGuildRoutes(context: AppRouteContext): void {
     "/api/guilds/:guildId/channels",
     requireAuth,
     asyncHandler(async (request, response) => {
-      const { guildId } = request.params;
+      const guildId = getRouteParam(request, "guildId");
       const guild = (await controller.getSharedGuilds(request.user!.userId)).find((entry) => entry.id === guildId);
 
       if (!guild) {

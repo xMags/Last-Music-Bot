@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 const managerConstructor = vi.fn();
 
 vi.mock("lavalink-client", () => ({
-  LavalinkManager: vi.fn().mockImplementation((options: unknown) => {
+  // A regular function, not an arrow: the service calls this with `new`.
+  LavalinkManager: vi.fn().mockImplementation(function (options: unknown) {
     managerConstructor(options);
 
     const node = {
