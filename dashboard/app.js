@@ -290,10 +290,11 @@ function updateLikedCount() {
 }
 
 function syncLikeButtons() {
-  document.querySelectorAll(".like-action-btn[data-track-key]").forEach((button) => {
+  document.querySelectorAll(".like-action-btn[data-track-key], .now-hero-like[data-track-key]").forEach((button) => {
     const isLiked = state.likedTrackIds.has(button.dataset.trackKey || "");
     button.classList.toggle("liked", isLiked);
     button.title = isLiked ? "Unlike" : "Like";
+    button.setAttribute("aria-pressed", String(isLiked));
   });
 }
 
@@ -594,6 +595,7 @@ async function loadHomeView() {
   const homeHero = document.getElementById("homeHero");
   if (shelvesContainer) shelvesContainer.style.display = "";
   if (homeHero) homeHero.style.display = "";
+  document.getElementById("viewHome")?.classList.remove("is-searching");
 
   // Hide search results section
   if (elements.searchResultsSection) {
@@ -1025,6 +1027,8 @@ function renderState(payload) {
   state.connected = payload.connected;
   state.paused = payload.paused;
   state.playing = payload.playing;
+  state.currentTrack = payload.current || null;
+  renderNowPlayingHero(payload);
 
   if (payload.playing && !payload.paused) {
     elements.playPauseButton.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>';
@@ -1039,6 +1043,104 @@ function renderState(payload) {
   if (elements.clearQueueButton) {
     elements.clearQueueButton.disabled = !payload.queue.length;
   }
+}
+
+// ── Now Playing Hero (Home) ────────────────────────────────────────────
+const nowHero = {
+  root: document.getElementById("nowHero"),
+  art: document.getElementById("nowHeroArt"),
+  status: document.getElementById("nowHeroStatus"),
+  statusText: document.getElementById("nowHeroStatusText"),
+  title: document.getElementById("nowHeroTitle"),
+  meta: document.getElementById("nowHeroMeta"),
+  elapsed: document.getElementById("nowHeroElapsed"),
+  duration: document.getElementById("nowHeroDuration"),
+  fill: document.getElementById("nowHeroFill"),
+  playPause: document.getElementById("nowHeroPlayPause"),
+  skip: document.getElementById("nowHeroSkip"),
+  like: document.getElementById("nowHeroLike"),
+  save: document.getElementById("nowHeroSave"),
+};
+const PAUSE_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg>';
+const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"></path></svg>';
+let nowHeroArtworkUrl = null;
+
+// Mirrors the player bar on the Home view. Playback buttons forward to the
+// player bar's own buttons so both share one set of handlers and rules.
+function renderNowPlayingHero(payload) {
+  if (!nowHero.root) return;
+  const viewHome = document.getElementById("viewHome");
+  const current = payload.current;
+  viewHome?.classList.toggle("has-current", Boolean(current));
+  nowHero.root.classList.toggle("hidden", !current);
+
+  if (!current) {
+    nowHeroArtworkUrl = null;
+    nowHero.art.replaceChildren();
+    delete nowHero.like.dataset.trackKey;
+    return;
+  }
+
+  const isPlaying = payload.playing && !payload.paused;
+  nowHero.status.classList.toggle("is-paused", !isPlaying);
+  const channelName = state.voiceChannels.find((channel) => channel.id === payload.selectedVoiceChannelId)?.name;
+  const statusLabel = !payload.connected ? "Loaded" : isPlaying ? "Now playing" : "Paused";
+  nowHero.statusText.textContent = channelName ? `${statusLabel} in ${channelName}` : statusLabel;
+
+  nowHero.title.textContent = current.title;
+  nowHero.title.title = current.title;
+  nowHero.meta.textContent = [current.author, current.requestedByUsername ? `Requested by ${current.requestedByUsername}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+  const durationMs = current.durationMs || 0;
+  const positionMs = Math.min(payload.currentPositionMs || 0, durationMs || Infinity);
+  nowHero.elapsed.textContent = formatDuration(positionMs);
+  nowHero.duration.textContent = formatDuration(durationMs);
+  nowHero.fill.style.width = durationMs > 0 ? `${Math.min(Math.max((positionMs / durationMs) * 100, 0), 100)}%` : "100%";
+
+  const artworkUrl = getArtworkUrl(current);
+  if (artworkUrl !== nowHeroArtworkUrl) {
+    nowHeroArtworkUrl = artworkUrl;
+    nowHero.art.replaceChildren(
+      artworkUrl ? createArtworkImage(artworkUrl, "now-hero-art-image", "eager") : createMusicNotePlaceholder("now-hero-art-placeholder", 56),
+    );
+  }
+
+  nowHero.playPause.innerHTML = isPlaying ? PAUSE_ICON : PLAY_ICON;
+  nowHero.playPause.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+  nowHero.playPause.disabled = elements.playPauseButton.disabled;
+  nowHero.skip.disabled = elements.skipButton.disabled;
+
+  const trackKey = getTrackKey(current);
+  if (trackKey) {
+    nowHero.like.dataset.trackKey = trackKey;
+  } else {
+    delete nowHero.like.dataset.trackKey;
+  }
+  nowHero.like.disabled = !trackKey;
+  syncLikeButtons();
+}
+
+if (nowHero.root) {
+  nowHero.playPause.addEventListener("click", () => elements.playPauseButton.click());
+  nowHero.skip.addEventListener("click", () => elements.skipButton.click());
+  nowHero.like.addEventListener("click", async () => {
+    if (!state.currentTrack) return;
+    try {
+      await toggleTrackLike(normalizeTrack(state.currentTrack));
+    } catch (err) {
+      setErrorBanner(err.message || "Failed to update liked tracks.");
+    }
+  });
+  nowHero.save.addEventListener("click", async () => {
+    if (!state.currentTrack) return;
+    try {
+      await promptAddToPlaylist(normalizeTrack(state.currentTrack));
+    } catch (err) {
+      setErrorBanner(err.message || "Failed to add track to playlist.");
+    }
+  });
 }
 
 // ── Liked Music View ───────────────────────────────────────────────────
@@ -1298,6 +1400,15 @@ function switchView(viewName) {
   document.querySelectorAll(".sidebar-nav li[data-view]").forEach((li) => {
     li.classList.toggle("active", li.dataset.view === viewName);
   });
+  document.querySelectorAll(".mobile-tab[data-tab-view]").forEach((tab) => {
+    const isActive = tab.dataset.tabView === viewName;
+    tab.classList.toggle("active", isActive);
+    if (isActive) {
+      tab.setAttribute("aria-current", "page");
+    } else {
+      tab.removeAttribute("aria-current");
+    }
+  });
 
   // Toggle view sections
   document.querySelectorAll(".view-section").forEach((section) => {
@@ -1509,6 +1620,10 @@ const {
 
 // ── Event Listeners ────────────────────────────────────────────────────
 // Sidebar navigation
+document.querySelectorAll(".mobile-tab[data-tab-view]").forEach((tab) => {
+  tab.addEventListener("click", () => switchView(tab.dataset.tabView));
+});
+
 document.querySelectorAll(".sidebar-nav li[data-view]").forEach((li) => {
   li.addEventListener("click", () => switchView(li.dataset.view));
 });
@@ -1543,6 +1658,7 @@ elements.searchForm.addEventListener("submit", async (event) => {
   const homeHero = document.getElementById("homeHero");
   if (shelvesContainer) shelvesContainer.style.display = "none";
   if (homeHero) homeHero.style.display = "none";
+  document.getElementById("viewHome")?.classList.add("is-searching");
 
   setFeedback("Searching...");
   try {

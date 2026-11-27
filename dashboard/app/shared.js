@@ -8,6 +8,7 @@ export const state = {
   searchResults: [],
   playing: false,
   paused: false,
+  currentTrack: null,
   currentView: "home",
   user: null,
   likedTracks: [],
