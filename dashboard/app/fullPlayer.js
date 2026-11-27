@@ -213,8 +213,12 @@ export function createFullPlayer({ controls, helpers, callbacks }) {
   window.addEventListener("popstate", () => {
     if (isOpen) close({ fromHistory: true });
   });
+  // While the song menu is open, Escape closes only the menu, not the player
+  // under it. Whichever listener runs first, one of these two checks holds:
+  // the menu is still visible, or it already closed itself and prevented the key.
   document.addEventListener("keydown", (event) => {
-    if (isOpen && event.key === "Escape" && !document.querySelector(".track-menu:not(.hidden)")) {
+    const menuHandledIt = event.defaultPrevented || document.querySelector(".track-menu:not(.hidden)") !== null;
+    if (isOpen && event.key === "Escape" && !menuHandledIt) {
       event.preventDefault();
       close();
     }
