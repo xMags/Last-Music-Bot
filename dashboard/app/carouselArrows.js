@@ -56,7 +56,10 @@ function attach(carousel) {
       carousel.scrollBy({ left: direction * carousel.clientWidth * 0.9, behavior: "smooth" });
       return;
     }
-    const perPage = Math.max(1, Math.floor((carousel.clientWidth + END_SLACK) / stride));
+    // Rows bleed into the page padding, so only the space between the paddings counts.
+    const style = getComputedStyle(carousel);
+    const visible = carousel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const perPage = Math.max(1, Math.floor((visible + END_SLACK) / stride));
     const current = Math.round(carousel.scrollLeft / stride);
     const maxScroll = carousel.scrollWidth - carousel.clientWidth;
     const target = Math.min(Math.max((current + direction * perPage) * stride, 0), maxScroll);

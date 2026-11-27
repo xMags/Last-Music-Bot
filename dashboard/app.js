@@ -38,6 +38,7 @@ import { installKeyboardShortcuts } from "./app/keyboardShortcuts.js";
 import { createSearchSuggest } from "./app/searchSuggest.js";
 import { installCarouselArrows } from "./app/carouselArrows.js";
 import { createSettingsChanges } from "./app/settingsChanges.js";
+import { createMixesView } from "./app/mixesView.js";
 
 restoreCachedTheme();
 
@@ -80,7 +81,7 @@ async function checkAuth(authCallbackResult = null) {
   document.getElementById("appLayout").classList.remove("hidden");
 
   renderUserAvatar(state.user);
-  document.getElementById("dropdownUsername").textContent = state.user.username;
+  document.getElementById("dropdownUsername").textContent = state.user.displayName || state.user.username;
 
   return true;
 }
@@ -544,6 +545,21 @@ function getTimeGreeting() {
   return "Good evening";
 }
 
+/** The Home hero: the time of day small, the person's name large. */
+function renderGreeting(mixes = null) {
+  const name = state.user?.displayName || state.user?.username || "";
+  const hour = new Date().getHours();
+  document.getElementById("homeGreetingTime").dataset.time = hour >= 6 && hour < 18 ? "day" : "night";
+  document.getElementById("homeGreetingTimeText").textContent = getTimeGreeting();
+  document.getElementById("homeGreeting").textContent = name || "Welcome back";
+  if (Array.isArray(mixes)) {
+    const first = mixes[0];
+    document.getElementById("homeGreetingSubtitle").textContent = first
+      ? `${mixes.length === 1 ? "Your mix is" : `${mixes.length} mixes are`} ready, starting with ${first.title}.`
+      : "What do you want to listen to?";
+  }
+}
+
 function buildShelfCard(track, badge) {
   const card = document.createElement("div");
   card.className = "shelf-card";
@@ -650,9 +666,7 @@ async function loadHomeView({ keepSearch = false } = {}) {
   }
 
   // Set greeting
-  const greetingEl = document.getElementById("homeGreeting");
-  const name = state.user?.username || "";
-  greetingEl.textContent = `${getTimeGreeting()}${name ? ", " + name : ""}`;
+  renderGreeting();
 
   void homeExtras.loadCharts();
   void homeExtras.loadMoods();
@@ -683,7 +697,10 @@ async function loadHomeView({ keepSearch = false } = {}) {
 
     const mixes = Array.isArray(data.mixes) ? data.mixes : [];
     homeExtras.renderMixes(mixes);
-    homeExtras.renderRecentlyLiked(Array.isArray(data.recentlyLiked) ? data.recentlyLiked : []);
+    renderGreeting(mixes);
+    homeExtras.renderRecentlyLiked(
+      Array.isArray(data.recentlyAdded) ? data.recentlyAdded : Array.isArray(data.recentlyLiked) ? data.recentlyLiked : [],
+    );
 
     let playlists = [];
     try {
@@ -1658,6 +1675,7 @@ function switchView(viewName, { keepSearch = false } = {}) {
     history: "viewHistory",
     playlists: "viewPlaylists",
     settings: "viewSettings",
+    mixes: "viewMixes",
   };
 
   const targetId = viewMap[viewName];
@@ -1671,7 +1689,14 @@ function switchView(viewName, { keepSearch = false } = {}) {
   if (viewName === "history") loadHistoryView();
   if (viewName === "playlists") loadPlaylistsView();
   if (viewName === "settings") loadSettingsView();
+  if (viewName === "mixes") {
+    void mixesView.open(pendingMixId);
+    pendingMixId = null;
+  }
 }
+
+/** The mix the Mixes page opens next; null shows every mix. */
+let pendingMixId = null;
 
 // ── Refresh ────────────────────────────────────────────────────────────
 createQueueDrag({
@@ -1842,7 +1867,26 @@ const homeExtras = createHomeExtras({
     refreshState,
     showError: (message) => setErrorBanner(message),
     openView: (view) => switchView(view),
+    openMix: (mixId) => {
+      pendingMixId = mixId;
+      switchView("mixes");
+    },
   },
+});
+
+const mixesView = createMixesView({
+  api: { fetchJson },
+  homeExtras,
+  helpers: {
+    createArtworkImage,
+    createEmptyState,
+    createTrackMoreButton: (track, host) => trackMenu.createMoreButton(track, host),
+    displayTrack,
+    formatDuration,
+    getArtworkUrl,
+    normalizeTrack,
+  },
+  callbacks: { showError: (message) => setErrorBanner(message) },
 });
 homeExtras.bindEvents();
 
