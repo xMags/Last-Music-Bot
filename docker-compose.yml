@@ -1,4 +1,17 @@
 services:
+  # Decodes YouTube's scrambled stream URLs for the Lavalink YouTube plugin.
+  # Reachable only on the compose network; Lavalink authenticates with YT_CIPHER_TOKEN.
+  yt-cipher:
+    image: ghcr.io/kikkia/yt-cipher:master
+    container_name: last-music-bot-yt-cipher
+    init: true
+    restart: unless-stopped
+    environment:
+      API_TOKEN: ${YT_CIPHER_TOKEN:?Set YT_CIPHER_TOKEN in .env}
+      OVERRIDE_PLAYER_VARIANT: IAS
+    security_opt:
+      - no-new-privileges:true
+
   lavalink:
     image: ghcr.io/lavalink-devs/lavalink:4-alpine
     container_name: last-music-bot-lavalink
@@ -11,6 +24,9 @@ services:
       SPOTIFY_MARKET: ${SPOTIFY_MARKET:-US}
       YOUTUBE_PO_TOKEN: ${YOUTUBE_PO_TOKEN:-}
       YOUTUBE_VISITOR_DATA: ${YOUTUBE_VISITOR_DATA:-}
+      YT_CIPHER_TOKEN: ${YT_CIPHER_TOKEN:?Set YT_CIPHER_TOKEN in .env}
+    depends_on:
+      - yt-cipher
     volumes:
       - ./lavalink/application.yml:/opt/Lavalink/application.yml:ro
     healthcheck:

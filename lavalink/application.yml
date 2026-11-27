@@ -43,10 +43,18 @@ plugins:
     pot:
       token: "${YOUTUBE_PO_TOKEN:}"
       visitorData: "${YOUTUBE_VISITOR_DATA:}"
+    # Signature deciphering runs in the yt-cipher container (see docker-compose.yml).
+    remoteCipher:
+      url: "http://yt-cipher:8001"
+      password: "${YT_CIPHER_TOKEN:}"
+      userAgent: "last-music-bot"
+    # Tried in order. MWEB and TVHTML5_SIMPLY are fallbacks that play without sign-in.
     clients:
       - MUSIC
-      - ANDROID_VR
       - WEB
+      - MWEB
+      - TVHTML5_SIMPLY
+      - ANDROID_VR
       - WEBEMBEDDED
 
 logging:
