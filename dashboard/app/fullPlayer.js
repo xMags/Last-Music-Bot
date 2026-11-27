@@ -210,14 +210,19 @@ export function createFullPlayer({ controls, helpers, callbacks }) {
     }
   });
 
+  // Back from a Queue or Lyrics sheet lands on this player's own entry
+  // ({ fullPlayer: true }) and must leave the player open.
   window.addEventListener("popstate", () => {
-    if (isOpen) close({ fromHistory: true });
+    if (isOpen && !window.history.state?.fullPlayer) close({ fromHistory: true });
   });
   // While the song menu is open, Escape closes only the menu, not the player
-  // under it. Whichever listener runs first, one of these two checks holds:
-  // the menu is still visible, or it already closed itself and prevented the key.
+  // under it. Whichever listener runs first, one of these checks holds: the
+  // menu (or sheet) is still visible, or it already closed and prevented the key.
   document.addEventListener("keydown", (event) => {
-    const menuHandledIt = event.defaultPrevented || document.querySelector(".track-menu:not(.hidden)") !== null;
+    // A Queue or Lyrics sheet over the player takes Escape for itself the same way.
+    const menuHandledIt = event.defaultPrevented
+      || document.querySelector(".track-menu:not(.hidden)") !== null
+      || document.querySelector(".player-sheet.is-open") !== null;
     if (isOpen && event.key === "Escape" && !menuHandledIt) {
       event.preventDefault();
       close();

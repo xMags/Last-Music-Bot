@@ -956,6 +956,41 @@
       </div>
     </section>
 
+    <!-- Phone full player: Queue, a bottom sheet over the player (playerSheets.js) -->
+    <section class="player-sheet queue-sheet hidden" id="queueSheet" role="dialog" aria-modal="true" aria-labelledby="queueSheetTitle">
+      <div class="player-sheet-scrim" data-sheet-close aria-hidden="true"></div>
+      <div class="player-sheet-surface">
+        <div class="player-sheet-handle" aria-hidden="true"></div>
+        <header class="queue-sheet-header">
+          <div class="queue-sheet-heading">
+            <span>Up next</span>
+            <strong id="queueSheetTitle" tabindex="-1" data-sheet-focus>Queue</strong>
+          </div>
+          <button type="button" class="queue-sheet-clear" id="queueSheetClear">Clear upcoming</button>
+        </header>
+        <ul class="sheet-queue-list" id="queueSheetBody"></ul>
+      </div>
+    </section>
+
+    <!-- Phone full player: Lyrics, full screen in the song's colours (playerSheets.js) -->
+    <section class="player-sheet lyrics-sheet hidden" id="lyricsSheet" role="dialog" aria-modal="true" aria-label="Lyrics">
+      <div class="player-sheet-surface">
+        <div class="lyrics-sheet-backdrop" id="lyricsSheetBackdrop" aria-hidden="true"></div>
+        <header class="lyrics-sheet-head">
+          <button type="button" class="full-player-icon-btn" data-sheet-close data-sheet-focus aria-label="Close lyrics">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <span class="lyrics-sheet-art" id="lyricsSheetArt" aria-hidden="true"></span>
+          <div class="lyrics-sheet-song">
+            <strong id="lyricsSheetTitle"></strong>
+            <small id="lyricsSheetArtist"></small>
+          </div>
+          <button type="button" class="lyrics-sheet-play" id="lyricsSheetPlay" aria-label="Play"></button>
+        </header>
+        <div class="lyrics-body lyrics-sheet-body" id="lyricsSheetBody" aria-live="off"></div>
+      </div>
+    </section>
+
     <div class="modal-overlay hidden" id="playlistPickerOverlay">
       <div class="modal-card glass-panel" role="dialog" aria-modal="true" aria-labelledby="playlistPickerTitle">
         <div class="modal-header">
