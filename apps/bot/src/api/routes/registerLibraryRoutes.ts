@@ -7,9 +7,11 @@ import {
   playlistAddTrackSchema,
   playlistCreateSchema,
   spotifyPlaylistImportSchema,
+  youtubePlaylistImportSchema,
   toTrackSummary,
   type AppRouteContext,
 } from "../createAppContext";
+import { HttpError } from "../errors";
 import { parseUserSettingsUpdate } from "../settingsValidation";
 
 // A missing or malformed limit falls back to 50; anything else is kept within 1..200.
@@ -22,8 +24,10 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
     app,
     libraryStore,
     spotifyPlaylistImporter,
+    options,
     requireAuth,
     limitSpotifyImportRequests,
+    limitYouTubeImportRequests,
     beginAudit,
     updateAuditEvent,
   } = context;
@@ -106,6 +110,47 @@ export function registerLibraryRoutes(context: AppRouteContext): void {
         },
       });
       response.json({ ok: true, id });
+    }),
+  );
+
+  app.post(
+    "/api/playlists/import/youtube",
+    beginAudit("youtube.playlist.import", {
+      route: "/api/playlists/import/youtube",
+      action: "youtube_playlist_import",
+    }),
+    requireAuth,
+    limitYouTubeImportRequests,
+    asyncHandler(async (request, response) => {
+      const importer = options.youtubePlaylistImporter;
+      if (!importer) {
+        throw new HttpError(503, "YouTube playlist import is not available on this host.");
+      }
+
+      const body = youtubePlaylistImportSchema.parse(request.body);
+      updateAuditEvent(request, {
+        actor: {
+          userId: request.user!.userId,
+          username: request.user!.username,
+        },
+        target: {
+          playlistUrl: body.url,
+        },
+      });
+      const result = await importer.importPlaylist(request.user!.userId, body.url);
+      updateAuditEvent(request, {
+        target: {
+          playlistId: result.playlist.id,
+          sourcePlaylistId: result.source.playlistId,
+        },
+        counts: {
+          totalTracks: result.summary.totalTracks,
+          importedTracks: result.summary.importedTracks,
+          appendedTracks: result.summary.appendedTracks,
+          skippedUnresolvable: result.summary.skippedUnresolvable,
+        },
+      });
+      response.json(result);
     }),
   );
 

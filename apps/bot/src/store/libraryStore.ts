@@ -76,7 +76,7 @@ export type PlaylistItemRow = {
   imported_at: string | null;
 };
 
-export type PlaylistExternalSource = "spotify";
+export type PlaylistExternalSource = "spotify" | "youtube";
 
 export type SpotifyAccountRow = {
   user_id: string;

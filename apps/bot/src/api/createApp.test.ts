@@ -1763,6 +1763,46 @@ describe("createApp", () => {
     expect(history.status).toBe(200);
   });
 
+  it("imports YouTube playlists for the signed-in user", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+    const importPlaylist = vi.fn().mockResolvedValue({
+      ok: true,
+      playlist: { id: 7, name: "Road Trip", created_at: "2026-11-27T00:00:00.000Z" },
+      created: true,
+      summary: { totalTracks: 2, importedTracks: 2, appendedTracks: 0, skippedUnsupported: 0, skippedUnresolvable: 0 },
+      source: { provider: "youtube", playlistId: "PLroad", playlistUrl: "https://www.youtube.com/playlist?list=PLroad", snapshotId: null },
+    });
+    const baseOptions = {
+      controller: createController([]),
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      logger: createLogger(),
+    };
+
+    const withoutImporter = await request(createApp(baseOptions))
+      .post("/api/playlists/import/youtube")
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", sessionCookie("user-a", "Alice"))
+      .send({ url: "https://www.youtube.com/playlist?list=PLroad" });
+    expect(withoutImporter.status).toBe(503);
+
+    const app = createApp({ ...baseOptions, youtubePlaylistImporter: { importPlaylist } });
+    const imported = await request(app)
+      .post("/api/playlists/import/youtube")
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", sessionCookie("user-a", "Alice"))
+      .send({ url: "https://www.youtube.com/playlist?list=PLroad" });
+
+    expect(imported.status).toBe(200);
+    expect(imported.body.playlist.name).toBe("Road Trip");
+    expect(importPlaylist).toHaveBeenCalledWith("user-a", "https://www.youtube.com/playlist?list=PLroad");
+  });
+
   it("refuses track links and artwork that are not http or https", async () => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
     libraryStore = new LibraryStore(path.join(tempDir, "library.db"));

@@ -11,6 +11,7 @@ import type { RuntimeConfig } from "../config";
 import type { Logger } from "../logger";
 import type { SpotifyAuthManager } from "../spotify/spotifyAuthService";
 import type { SpotifyPlaylistImporter } from "../spotify/spotifyPlaylistImportService";
+import type { YouTubePlaylistImporter } from "../youtube/youtubePlaylistImportService";
 import { type DashboardSessionRow, LibraryStore } from "../store/libraryStore";
 import type { GuildInfo, MusicController, QueueActor, TrackSummary, VoiceChannelsResponse } from "../types";
 
@@ -143,6 +144,9 @@ export const playlistCreateSchema = z.object({
 export const spotifyPlaylistImportSchema = z.object({
   url: z.string().trim().url(),
 });
+export const youtubePlaylistImportSchema = z.object({
+  url: z.string().trim().min(1).max(2_048),
+});
 export const connectSchema = z.object({
   voiceChannelId: z.string().trim().min(1),
 });
@@ -162,6 +166,8 @@ export type CreateAppOptions = {
   libraryStore: LibraryStore;
   spotifyAuth: SpotifyAuthManager;
   spotifyPlaylistImporter: SpotifyPlaylistImporter;
+  /** Omitted where YouTube import is not offered; its route then answers 503. */
+  youtubePlaylistImporter?: YouTubePlaylistImporter;
   logger: Logger;
   dashboardPath: string;
 };
@@ -917,6 +923,11 @@ export function createAppContext(options: CreateAppOptions) {
     maxRequests: 6,
     windowMs: 60 * 1000,
   });
+  const limitYouTubeImportRequests = createRateLimiter({
+    key: userKey,
+    maxRequests: 6,
+    windowMs: 60 * 1000,
+  });
   const limitMutatingRequests = createRateLimiter({
     key: userKey,
     maxRequests: 60,
@@ -992,6 +1003,7 @@ export function createAppContext(options: CreateAppOptions) {
     limitAuthFlowRequests,
     limitSearchRequests,
     limitSpotifyImportRequests,
+    limitYouTubeImportRequests,
   };
 }
 
