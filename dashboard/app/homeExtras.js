@@ -2,7 +2,8 @@
 // songs and YouTube Music charts. app.js loads the data; this module only
 // renders it and plays whole collections.
 
-const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"></path></svg>';
+import { chartGlyph, moodGlyph } from "./tileGlyphs.js";
+
 const HEART_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z"></path></svg>';
 // Requests per batch call, matching the server's batch limit headroom.
 const BATCH_SIZE = 150;
@@ -102,11 +103,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     meta.className = "quick-pick-meta";
     meta.textContent = subtitle;
     text.append(name, meta);
-    const play = document.createElement("span");
-    play.className = "quick-pick-play";
-    play.setAttribute("aria-hidden", "true");
-    play.innerHTML = PLAY_ICON;
-    tile.append(text, play);
+    tile.append(text);
     tile.addEventListener("click", onPlay);
     return tile;
   }
@@ -179,7 +176,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     return art;
   }
 
-  /** A mix card: the play button plays it, the rest of the card opens it. */
+  /** A mix card: tapping it opens the mix, whose page plays it. */
   function createMixCard(mix) {
     const card = document.createElement("div");
     card.className = "shelf-card mix-card";
@@ -187,15 +184,6 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     card.setAttribute("role", "button");
     card.setAttribute("aria-label", `Open ${mix.title}`);
     const art = createMixCover(mix, "shelf-card-art");
-    const overlay = document.createElement("div");
-    overlay.className = "shelf-play-overlay";
-    const play = document.createElement("button");
-    play.type = "button";
-    play.className = "shelf-play-btn";
-    play.setAttribute("aria-label", `Play ${mix.title}`);
-    play.innerHTML = PLAY_ICON;
-    overlay.append(play);
-    art.append(overlay);
 
     const info = document.createElement("div");
     info.className = "shelf-card-info";
@@ -209,10 +197,6 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     info.append(title, meta);
     card.append(art, info);
 
-    play.addEventListener("click", (event) => {
-      event.stopPropagation();
-      void playCollection(mix.tracks.map((track) => track.encodedTrack), mix.title);
-    });
     const openMix = () => open(mixCollection(mix));
     card.addEventListener("click", openMix);
     card.addEventListener("keydown", (event) => {
@@ -368,7 +352,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     shelf.style.display = artists.length ? "flex" : "none";
   }
 
-  function createTile({ title, color, onPlay, ariaLabel }) {
+  function createTile({ title, color, glyph, onPlay, ariaLabel }) {
     const tile = document.createElement("button");
     tile.type = "button";
     tile.className = "mood-tile";
@@ -377,11 +361,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     const name = document.createElement("span");
     name.className = "mood-tile-name";
     name.textContent = title;
-    const play = document.createElement("span");
-    play.className = "mood-tile-play";
-    play.setAttribute("aria-hidden", "true");
-    play.innerHTML = PLAY_ICON;
-    tile.append(name, play);
+    tile.append(glyph, name);
     tile.addEventListener("click", onPlay);
     return tile;
   }
@@ -397,6 +377,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     el("moodGrid").replaceChildren(...moods.map((mood) => createTile({
       title: mood.title,
       color: mood.color,
+      glyph: moodGlyph(mood.id),
       ariaLabel: `Open the ${mood.title} mix`,
       onPlay: () => open({
         eyebrow: "Mood",
@@ -417,6 +398,7 @@ export function createHomeExtras({ api, helpers, callbacks }) {
     el("genreChartGrid").replaceChildren(...tiles.map((tile, index) => createTile({
       title: tile.title.replace(/^Top Weekly (Videos|Songs)\s*/i, "") || tile.title,
       color: GENRE_COLORS[index % GENRE_COLORS.length],
+      glyph: chartGlyph(tile.title),
       ariaLabel: `Open the ${tile.title} chart`,
       onPlay: () => open(chartCollection(tile.id, tile.title.replace(/^Top Weekly (Videos|Songs)\s*/i, "") || tile.title, GENRE_COLORS[index % GENRE_COLORS.length])),
     })));

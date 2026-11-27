@@ -45,6 +45,7 @@ import { createServerView } from "./app/serverView.js";
 import { createLyricsPanel } from "./app/lyricsPanel.js";
 import { createAmbientBackdrop } from "./app/ambientBackdrop.js";
 import { createFullPlayer } from "./app/fullPlayer.js";
+import { makeActivatable } from "./app/activatable.js";
 
 restoreCachedTheme();
 
@@ -486,7 +487,6 @@ function buildTrackRow(track, actionHandler) {
   const row = fragment.querySelector(".track-card");
   const title = fragment.querySelector(".track-title");
   const meta = fragment.querySelector(".track-meta");
-  const playBtn = fragment.querySelector(".play-action-btn");
   const likeBtn = fragment.querySelector(".like-action-btn");
   const playlistBtn = fragment.querySelector(".playlist-action-btn");
   const artContainer = fragment.querySelector(".track-card-art");
@@ -510,10 +510,8 @@ function buildTrackRow(track, actionHandler) {
   meta.textContent = metaText;
   meta.title = metaText;
 
-  playBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    actionHandler(track);
-  });
+  // Tapping the card runs its action (play or queue, as the caller decides).
+  makeActivatable(row, () => actionHandler(track));
 
   if (trackKey) {
     likeBtn.dataset.trackKey = trackKey;
@@ -592,13 +590,7 @@ function buildShelfCard(track, badge) {
   const card = document.createElement("div");
   card.className = "shelf-card";
   card.innerHTML = `
-    <div class="shelf-card-art">
-      <div class="shelf-play-overlay">
-        <button type="button" class="shelf-play-btn" title="Add to queue">
-          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-        </button>
-      </div>
-    </div>
+    <div class="shelf-card-art"></div>
     <div class="shelf-card-info">
       <span class="shelf-card-title"></span>
       <span class="shelf-card-meta"></span>
@@ -630,20 +622,8 @@ function buildShelfCard(track, badge) {
 
   card.append(trackMenu.createMoreButton(track, card));
 
-  // Click play button → append to queue
-  const playBtn = card.querySelector(".shelf-play-btn");
-  playBtn.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    try {
-      await postGuildJson("/api/queue", { encodedTrack: track.encodedTrack });
-      await refreshState();
-    } catch (err) {
-      setErrorBanner(err.message || "Failed to queue track.");
-    }
-  });
-
-  // Click card itself → also queue
-  card.addEventListener("click", async () => {
+  // Tapping the card queues the song.
+  makeActivatable(card, async () => {
     try {
       await postGuildJson("/api/queue", { encodedTrack: track.encodedTrack });
       await refreshState();
@@ -1518,9 +1498,6 @@ async function loadHistoryView() {
           <button class="history-btn like-action-btn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
           </button>
-          <button class="history-btn queue-history-btn" title="Add to queue">
-            <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-          </button>
         </div>
       `;
 
@@ -1565,7 +1542,8 @@ async function loadHistoryView() {
 
       row.querySelector(".history-actions").append(trackMenu.createMoreButton(item.track, row));
 
-      row.querySelector(".queue-history-btn").addEventListener("click", async () => {
+      // Tapping the row queues the song.
+      makeActivatable(row, async () => {
         try {
           await postGuildJson("/api/queue", { encodedTrack: item.track.encodedTrack });
           await refreshState();
