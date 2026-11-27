@@ -120,6 +120,35 @@ describe("LibraryStore", () => {
     expect(store.getSettings("user-b")).toEqual({ theme: "dark" });
   });
 
+  it("summarises each playlist's song count and first different covers, per owner", () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-library-"));
+    store = new LibraryStore(path.join(tempDir, "library.db"));
+    store.initialize();
+
+    const mixed = store.createPlaylist("user-a", "Mixed");
+    const covers = ["a", "a", "b", "c", null, "d", "e"];
+    covers.forEach((cover, index) => {
+      store!.addTrackToPlaylist("user-a", mixed, {
+        ...sampleTrack,
+        encodedTrack: `encoded-${index}`,
+        identifier: `track-${index}`,
+        artworkUrl: cover ? `https://img.example/${cover}.jpg` : null,
+      });
+    });
+    const empty = store.createPlaylist("user-a", "Empty");
+    const someoneElse = store.createPlaylist("user-b", "Theirs");
+    store.addTrackToPlaylist("user-b", someoneElse, sampleTrack);
+
+    const result = store.getPlaylistCovers("user-a");
+
+    expect(result.get(mixed)).toEqual({
+      trackCount: 7,
+      artworkUrls: ["a", "b", "c", "d"].map((cover) => `https://img.example/${cover}.jpg`),
+    });
+    expect(result.has(empty)).toBe(false);
+    expect(result.has(someoneElse)).toBe(false);
+  });
+
   it("builds unique Spotify import names when unrelated playlists already exist", () => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-library-"));
     const dbPath = path.join(tempDir, "library.db");

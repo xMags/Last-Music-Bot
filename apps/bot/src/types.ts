@@ -147,6 +147,8 @@ export interface MusicController {
   removeQueueItem(index: number, guildId?: string): Promise<PlayerStateResponse>;
   moveQueueItemUp(index: number, guildId?: string): Promise<PlayerStateResponse>;
   moveQueueItemDown(index: number, guildId?: string): Promise<PlayerStateResponse>;
+  /** Drag and drop: moves the song at `from` to `to`, if it is still `encodedTrack`. */
+  moveQueueItem(from: number, to: number, encodedTrack: string, guildId?: string): Promise<PlayerStateResponse>;
   setBoundTextChannelId(channelId: string, guildId?: string): Promise<void>;
   getSharedGuilds(userId: string): Promise<GuildInfo[]>;
   /** Text and voice channels the bot can see in a server, sorted by name. */

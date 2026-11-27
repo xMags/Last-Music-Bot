@@ -11,11 +11,16 @@ import {
   type AppRouteContext,
 } from "../createAppContext";
 import { buildArtistMixes } from "../../library/homeInsights";
+import { topSearchArtists } from "../../youtube/searchArtists";
 import { HOME_MOODS } from "../../youtube/youtubeDiscoveryService";
 
 const artistMixQuerySchema = z.object({ name: z.string().trim().min(1).max(100) });
 const seekSchema = z.object({ positionMs: z.coerce.number().int().min(0).max(24 * 60 * 60 * 1000) });
 const volumeSchema = z.object({ volume: z.coerce.number().int().min(0).max(100) });
+const queueMoveSchema = z.object({
+  to: z.coerce.number().int().min(0).max(10_000),
+  encodedTrack: z.string().min(1).max(20_000),
+});
 const repeatSchema = z.object({ mode: z.enum(["off", "all", "one"], { message: "Repeat must be off, all or one." }) });
 
 // Mixes come from the last 90 days of plays.
@@ -70,8 +75,9 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     requireAuth,
     limitSearchRequests,
     asyncHandler(async (request, response) => {
-      const query = z.string().min(1).parse(request.query.q);
-      response.json(await controller.search(query));
+      const query = z.string().trim().min(1).max(200).parse(request.query.q);
+      const { results } = await controller.search(query);
+      response.json({ results, artists: topSearchArtists(results) });
     }),
   );
 
@@ -314,6 +320,11 @@ export function registerPlaybackRoutes(context: AppRouteContext): void {
     controller.setVolume(volumeSchema.parse(request.body).volume, guildId));
   controlRoute("/api/repeat", "repeat", (request, guildId) =>
     controller.setRepeatMode(repeatSchema.parse(request.body).mode, guildId));
+  controlRoute("/api/queue/:index/move", "queue_move", (request, guildId) => {
+    const from = z.coerce.number().int().min(0).max(10_000).parse(getRouteParam(request, "index"));
+    const body = queueMoveSchema.parse(request.body);
+    return controller.moveQueueItem(from, body.to, body.encodedTrack, guildId);
+  });
 
   app.post(
     "/api/stop",

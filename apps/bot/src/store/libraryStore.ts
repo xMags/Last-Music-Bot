@@ -7,7 +7,7 @@ import { normalizeScopeValue, rowToTrack } from "./libraryRepositoryShared";
 import { LibraryHistoryRepository } from "./repositories/libraryHistoryRepository";
 import { LibraryLikesRepository } from "./repositories/libraryLikesRepository";
 import { LibraryDashboardSessionRepository } from "./repositories/libraryDashboardSessionRepository";
-import { LibraryPlaylistRepository } from "./repositories/libraryPlaylistRepository";
+import { LibraryPlaylistRepository, type PlaylistCovers } from "./repositories/libraryPlaylistRepository";
 import { LibrarySettingsRepository } from "./repositories/librarySettingsRepository";
 import { LibrarySpotifyAccountRepository } from "./repositories/librarySpotifyAccountRepository";
 import type { TrackSummary } from "../types";
@@ -550,6 +550,10 @@ export class LibraryStore {
   // ── Playlists ──────────────────────────────────────────────────────
   getPlaylists(userId: string): PlaylistRow[] {
     return this.playlistsRepository.getPlaylists(userId);
+  }
+
+  getPlaylistCovers(userId: string, maxCovers = 4): Map<number, PlaylistCovers> {
+    return this.playlistsRepository.getPlaylistCovers(userId, maxCovers);
   }
 
   getPlaylist(userId: string, playlistId: number): PlaylistRow | null {

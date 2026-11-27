@@ -163,6 +163,9 @@ export class PlayerManager {
   async moveQueueItemDown(index: number, guildId?: string): Promise<PlayerStateResponse> {
     return this.getRef(guildId).moveQueueItemDown(index);
   }
+  async moveQueueItem(from: number, to: number, encodedTrack: string, guildId?: string): Promise<PlayerStateResponse> {
+    return this.getRef(guildId).moveQueueItem(from, to, encodedTrack);
+  }
   async setBoundTextChannelId(channelId: string, guildId?: string): Promise<void> {
     await this.getRef(guildId).setBoundTextChannelId(channelId);
   }
