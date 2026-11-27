@@ -130,14 +130,21 @@ Copy `.env.example` to `.env`.
 Fill in the required values:
 
 - `DISCORD_TOKEN`
-- `LAVALINK_PASSWORD`
-- `SESSION_SIGNING_KEY` and `DATA_ENCRYPTION_KEY`
+- `SESSION_SIGNING_KEY` and `DATA_ENCRYPTION_KEY`: two different random secrets of at least 32 characters
+- `LAVALINK_PASSWORD` and `YT_CIPHER_TOKEN`: replace the sample values
 - `DISCORD_CLIENT_SECRET` if you want dashboard login
 
-Optional but recommended:
+Generate each secret separately:
 
-- `SPOTIFY_CLIENT_ID`
-- `SPOTIFY_CLIENT_SECRET`
+```bash
+openssl rand -hex 32
+```
+
+The bot will not start in Docker while `SESSION_SIGNING_KEY` or `DATA_ENCRYPTION_KEY` is empty or still a sample value, and it warns at startup about secrets shorter than 32 characters.
+
+Optional:
+
+- `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, for Spotify login (private playlists) and Spotify-based autoplay
 - `BACKUP_ROOT=/app/backups`
 
 ### 2. Configure Discord OAuth
@@ -156,15 +163,13 @@ ${WEB_URL}/api/auth/callback
 
 ### 3. Configure Spotify OAuth
 
-Spotify login is optional, but it is required for importing playlists you own or collaborate on.
+Spotify credentials are optional. Without them, public playlists can still be imported (see [Spotify](#spotify)); with them, users can also sign in to Spotify and import playlists they own or collaborate on.
 
 In the Spotify Developer Dashboard, add this redirect URI:
 
 ```text
 ${WEB_URL}/api/spotify/callback
 ```
-
-Public playlist import can still work without login when Spotify exposes the playlist to the Web API, but some Spotify-managed or editorial playlists may still fail even when the URL is valid.
 
 ### 4. Start the stack
 
@@ -197,17 +202,17 @@ The bot reads configuration from `.env`. The table below covers the primary runt
 | `LAVALINK_HOST` | Yes | Lavalink host, defaults to `lavalink` in Docker |
 | `LAVALINK_PORT` | Yes | Lavalink port, defaults to `2333` |
 | `LAVALINK_PASSWORD` | Yes | Shared Lavalink password |
-| `SPOTIFY_CLIENT_ID` | No | Enables Spotify login, playlist import, and Spotify-backed autoplay metadata |
-| `SPOTIFY_CLIENT_SECRET` | No | Enables Spotify login, playlist import, and Spotify-backed autoplay metadata |
+| `SPOTIFY_CLIENT_ID` | No | Enables Spotify login (private playlist import) and Spotify-backed autoplay metadata; public playlist import works without it |
+| `SPOTIFY_CLIENT_SECRET` | No | Pairs with `SPOTIFY_CLIENT_ID` |
 | `SPOTIFY_MARKET` | No | Two-letter market code used for Spotify catalog access when app credentials are used, defaults to `US` |
 | `WEB_HOST` | No | Dashboard bind host |
 | `WEB_PORT` | No | Dashboard port |
 | `WEB_URL` | Yes for OAuth correctness | Public dashboard URL used for callbacks and cookies |
 | `SQLITE_PATH` | No | Player snapshot database path |
 | `LIBRARY_SQLITE_PATH` | No | Library and settings database path |
-| `SESSION_SIGNING_KEY` | Yes | Primary session-signing secret for dashboard authentication |
+| `SESSION_SIGNING_KEY` | Yes | Primary session-signing secret for dashboard authentication; 32+ random characters |
 | `SESSION_SIGNING_KEY_PREVIOUS` | No | Temporary previous signing key used during rotation for OAuth/session compatibility |
-| `DATA_ENCRYPTION_KEY` | Yes | Primary encryption secret for stored linked-account tokens |
+| `DATA_ENCRYPTION_KEY` | Yes | Primary encryption secret for stored linked-account tokens; 32+ random characters, different from the signing key |
 | `DATA_ENCRYPTION_KEY_PREVIOUS` | No | Temporary previous encryption key used while rotating stored linked-account token encryption |
 | `JWT_SECRET` | Deprecated fallback | Legacy session/encryption secret kept for compatibility during rollout |
 | `BACKUP_ROOT` | No | Backup destination inside the container, defaults to `/app/backups` |
@@ -222,7 +227,7 @@ The bot reads configuration from `.env`. The table below covers the primary runt
 - If `DISCORD_CLIENT_ID` is blank, the bot resolves it automatically from the logged-in bot user.
 - If `DISCORD_GUILD_ID` is blank, the bot auto-selects a startup guild from the servers it has joined.
 - If no voice allowlist is configured, the bot discovers available voice channels automatically.
-- In production, `SESSION_SIGNING_KEY` and `DATA_ENCRYPTION_KEY` should never be left at sample values.
+- In production (the Docker image), the bot refuses to start while `SESSION_SIGNING_KEY` or `DATA_ENCRYPTION_KEY` is missing or a sample value such as `change-me-in-production`. A `JWT_SECRET` left at a sample value is ignored rather than used.
 - Set `SESSION_SIGNING_KEY_PREVIOUS` and `DATA_ENCRYPTION_KEY_PREVIOUS` temporarily when rotating active secrets, then remove them after the migration window.
 - `JWT_SECRET` can be left unset after migration, but it can remain temporarily to preserve older sessions and linked Spotify credentials while you rotate secrets.
 - Switching from legacy JWT dashboard cookies to database-backed sessions causes a one-time dashboard re-login after deployment.
@@ -330,8 +335,9 @@ Spotify support now covers two separate flows:
 
 Playlist import behavior in this repo:
 
-- Public Spotify playlist URLs are supported only when Spotify exposes the playlist through app credentials.
-- Private or collaborative playlists require linking a Spotify account through the dashboard.
+- Public Spotify playlist URLs import with or without Spotify credentials. When the Spotify Web API does not expose a playlist (or no credentials are set), the bot reads it from Spotify's public playlist and embed pages instead.
+- That fallback is **best effort**: it relies on how Spotify's own web player works, not on a published API, so it can stop working when Spotify changes its site, until the bot is updated.
+- Private or collaborative playlists require Spotify credentials and linking a Spotify account through the dashboard.
 - Imported playlists become local Last Music Bot playlists and playback still runs through Lavalink-resolved tracks.
 - Re-import is append-only in v1: it adds newly seen occurrences but does not delete or reorder existing local items.
 
@@ -369,6 +375,33 @@ The bundled Docker deployment includes container healthchecks:
 - The bundled bot healthcheck uses a dedicated short-lived bearer token instead of a dashboard session cookie
 
 Use `docker compose ps` to inspect health, and `docker compose logs -f bot lavalink` if one service stays in `starting` or `unhealthy`.
+
+## YouTube Playback on Servers
+
+YouTube blocks many requests from datacenter IP addresses (cloud VMs and VPS hosts). On such hosts some songs fail to load, and the bot skips them with the notice "A song couldn't be played, so it was skipped." Home connections are affected far less.
+
+If songs are skipped often:
+
+- Set `YOUTUBE_PO_TOKEN` and `YOUTUBE_VISITOR_DATA` in `.env` (generated together in a browser session; see the Lavalink YouTube plugin's documentation on PO tokens).
+- Host the bot on a home connection, or route Lavalink's YouTube traffic through a residential network.
+- Update the pinned images (below); YouTube changes regularly and the plugins follow.
+
+After five failures in a row the bot stops and keeps the rest of the queue, instead of dropping it one song at a time.
+
+## Updating Pinned Images
+
+`docker-compose.yml` pins Lavalink and `yt-cipher` to exact, tested builds, so an upstream release never changes a running install by surprise. To update:
+
+1. Lavalink: change the tag (for example `4.2.2-alpine`) to the new release from the Lavalink releases page, and update or remove the `@sha256:` digest after it.
+2. `yt-cipher` publishes only a moving `master` build. Pull it and copy its new digest into the `image:` line:
+
+   ```bash
+   docker pull ghcr.io/kikkia/yt-cipher:master
+   docker image inspect ghcr.io/kikkia/yt-cipher:master --format '{{index .RepoDigests 0}}'
+   ```
+
+3. The YouTube and LavaSrc plugin versions are set in `lavalink/application.yml`.
+4. Apply with `docker compose up -d lavalink yt-cipher`, then check playback.
 
 ## Development
 
@@ -414,7 +447,7 @@ Recommended dashboard smoke checks after UI or auth changes:
 - Create a playlist from search results, open it, and remove the imported item
 - Open the dedicated `New Playlist` modal and confirm it lands in the playlist detail view
 - Open `Import Spotify Playlist`, verify invalid URLs are rejected, then reconnect Spotify and finish an import
-- Verify the mobile nav drawer and playlist/import modals still behave correctly at widths at or below `768px`
+- At widths at or below `768px`, verify the bottom tab bar, the mini player opening the full player, its Queue and Lyrics sheets (swipe down and the browser's Back close them), and the playlist/import modals
 
 ## Project Structure
 
@@ -434,7 +467,7 @@ Recommended dashboard smoke checks after UI or auth changes:
 - The bundled Compose setup binds the dashboard to `127.0.0.1` by default.
 - Global slash-command registration can take a short time to propagate after startup.
 - The bot must be invited to at least one server before auto-detection can succeed.
-- Spotify credentials are optional, but recommended if you want related-track autoplay.
+- Spotify credentials are optional; they add Spotify login (private playlists) and Spotify-based autoplay. Public playlist import works without them.
 
 ## Summary
 
