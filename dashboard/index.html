@@ -634,20 +634,20 @@
 
       <!-- Right Sidebar Queue -->
       <aside class="right-sidebar glass-panel" id="rightSidebar">
-        <!-- Now playing, large -->
-        <section class="queue-now hidden" id="queueNow" aria-label="Now playing">
-          <div class="queue-now-art" id="queueNowArt"></div>
-          <div class="queue-now-info">
-            <span class="queue-now-label" id="queueNowLabel">Now playing</span>
-            <h3 class="queue-now-title" id="queueNowTitle"></h3>
-            <p class="queue-now-meta" id="queueNowMeta"></p>
-          </div>
-        </section>
         <div class="panel-tabs" role="tablist" aria-label="Queue and lyrics">
           <button type="button" class="panel-tab active" role="tab" id="panelTabQueue" aria-selected="true" aria-controls="panelQueue" data-panel-tab="queue">Up Next</button>
           <button type="button" class="panel-tab" role="tab" id="panelTabLyrics" aria-selected="false" aria-controls="panelLyrics" data-panel-tab="lyrics" tabindex="-1">Lyrics</button>
         </div>
         <div class="panel-pane" id="panelQueue" role="tabpanel" aria-labelledby="panelTabQueue">
+          <!-- Now playing, large -->
+          <section class="queue-now hidden" id="queueNow" aria-label="Now playing">
+            <div class="queue-now-art" id="queueNowArt"></div>
+            <div class="queue-now-info">
+              <span class="queue-now-label" id="queueNowLabel">Now playing</span>
+              <h3 class="queue-now-title" id="queueNowTitle"></h3>
+              <p class="queue-now-meta" id="queueNowMeta"></p>
+            </div>
+          </section>
           <div class="sidebar-header">
             <h2>Up next</h2>
             <button type="button" class="sidebar-action-btn" id="clearQueueButton" title="Clear upcoming queue">
