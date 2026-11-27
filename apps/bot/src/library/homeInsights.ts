@@ -1,9 +1,8 @@
 import type { TrackSummary } from "../types";
 
 /**
- * Builds the personal parts of the Home page (artist mixes and listening
- * stats) from a user's plays and likes. Pure functions over already-loaded
- * rows, so they can be tested without a database.
+ * Builds artist mixes for the Home page from a user's plays and likes. Pure
+ * functions over already-loaded rows, so they can be tested without a database.
  */
 
 export type ArtistMix = {
@@ -11,13 +10,6 @@ export type ArtistMix = {
   id: string;
   artist: string;
   tracks: TrackSummary[];
-};
-
-export type ListeningStats = {
-  plays: number;
-  distinctTracks: number;
-  listenedMs: number;
-  topArtist: { name: string; plays: number } | null;
 };
 
 type Play = { track: TrackSummary; playedAt: string };
@@ -108,32 +100,4 @@ export function buildArtistMixes(
         .slice(0, maxTracksPerMix)
         .map((item) => item.track),
     }));
-}
-
-/** Totals over the given plays, which the caller limits to a time window. */
-export function buildListeningStats(plays: Play[]): ListeningStats {
-  const distinct = new Set<string>();
-  const artistPlays = new Map<string, { name: string; plays: number }>();
-  let listenedMs = 0;
-
-  for (const { track } of plays) {
-    distinct.add(trackKey(track));
-    if (!track.isStream) {
-      listenedMs += Math.max(0, track.durationMs || 0);
-    }
-    const key = artistKey(track.author);
-    if (!key) continue;
-    const entry = artistPlays.get(key) ?? { name: displayArtistName(track.author), plays: 0 };
-    entry.plays += 1;
-    artistPlays.set(key, entry);
-  }
-
-  let topArtist: ListeningStats["topArtist"] = null;
-  for (const entry of artistPlays.values()) {
-    if (!topArtist || entry.plays > topArtist.plays) {
-      topArtist = { name: entry.name, plays: entry.plays };
-    }
-  }
-
-  return { plays: plays.length, distinctTracks: distinct.size, listenedMs, topArtist };
 }

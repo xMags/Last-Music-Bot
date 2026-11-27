@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TrackSummary } from "../types";
-import { buildArtistMixes, buildListeningStats, displayArtistName } from "./homeInsights";
+import { buildArtistMixes, displayArtistName } from "./homeInsights";
 
 function track(id: string, author: string, durationMs = 180_000, isStream = false): TrackSummary {
   return {
@@ -68,27 +68,5 @@ describe("buildArtistMixes", () => {
 
     expect(mix?.tracks).toHaveLength(4);
     expect(mix?.tracks.some((t) => t.isStream)).toBe(false);
-  });
-});
-
-describe("buildListeningStats", () => {
-  it("counts plays, distinct songs, time and the top artist", () => {
-    const stats = buildListeningStats([
-      play(track("a", "Neon Harbor - Topic", 200_000)),
-      play(track("a", "Neon Harbor", 200_000)),
-      play(track("b", "Mira Sol", 100_000)),
-      play(track("live", "Radio", 0, true)),
-    ]);
-
-    expect(stats).toEqual({
-      plays: 4,
-      distinctTracks: 3,
-      listenedMs: 500_000,
-      topArtist: { name: "Neon Harbor", plays: 2 },
-    });
-  });
-
-  it("is empty for no plays", () => {
-    expect(buildListeningStats([])).toEqual({ plays: 0, distinctTracks: 0, listenedMs: 0, topArtist: null });
   });
 });

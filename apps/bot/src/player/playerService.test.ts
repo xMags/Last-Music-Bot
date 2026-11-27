@@ -133,6 +133,12 @@ class FakePlayer {
 
   async resume() {}
 
+  readonly seekCalls: number[] = [];
+  async seek(position: number) {
+    this.seekCalls.push(position);
+    this.position = position;
+  }
+
   async stopPlaying() {
     this.stopCalls += 1;
   }
@@ -942,6 +948,88 @@ describe("PlayerService history attribution", () => {
     lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, createRawTrack("encoded-track"), { reason: "replaced" });
     await delay(0);
     expect((await service.getState()).current?.encodedTrack).toBe("encoded-now");
+  });
+
+  it("goes back to the previous song, or restarts the current one when it is well underway", async () => {
+    const { service, lavalink } = await createService();
+    const player = lavalink.getPlayer("guild-1") as any;
+
+    await service.enqueue("encoded-first", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-first"));
+    await delay(0);
+    await service.enqueue("encoded-second", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    await service.skip();
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-second", { identifier: "track-2", title: "Second" }));
+    await delay(0);
+
+    let state = await service.getState();
+    expect(state.canGoBack).toBe(true);
+
+    // Well into the song: Previous restarts it.
+    player.position = 30_000;
+    await service.previous();
+    expect(player.seekCalls).toEqual([0]);
+    expect((await service.getState()).current?.encodedTrack).toBe("encoded-second");
+
+    // Near the start: Previous goes back, and the song left plays next.
+    player.position = 1_000;
+    state = await service.previous();
+    expect(state.current?.encodedTrack).toBe("encoded-first");
+    expect(state.queue[0]?.encodedTrack).toBe("encoded-second");
+  });
+
+  it("shuffles queued songs but keeps radio songs at the end", async () => {
+    const { service, lavalink } = await createService();
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+
+    await expect(service.shuffleQueue()).rejects.toThrow("Add at least two songs");
+
+    const queued = Array.from({ length: 12 }, (_, index) => `encoded-q${index}`);
+    for (const encoded of queued) {
+      await service.enqueue(encoded, undefined, { userId: "user-a", username: "Alice", avatar: null });
+    }
+    const state = await service.shuffleQueue();
+    const order = state.queue.map((track) => track.encodedTrack);
+    expect([...order].sort()).toEqual([...queued].sort());
+    expect(order).not.toEqual(queued);
+  });
+
+  it("repeats the current song or the whole queue when asked", async () => {
+    const { service, lavalink } = await createService({ guildSettings: { autoplayEnabled: "false" } });
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+    await service.enqueue("encoded-next", undefined, { userId: "user-a", username: "Alice", avatar: null });
+
+    let state = await service.setRepeatMode("one");
+    expect(state.repeatMode).toBe("one");
+    lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, createRawTrack("encoded-track"), { reason: "finished" });
+    await delay(0);
+    state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-track");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-next"]);
+
+    await service.setRepeatMode("all");
+    lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, createRawTrack("encoded-track"), { reason: "finished" });
+    await delay(0);
+    state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-next");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-track"]);
+  });
+
+  it("seeks within the current song", async () => {
+    const { service, lavalink } = await createService();
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+
+    await service.seek(60_000);
+    await service.seek(10_000_000);
+
+    // Past the end is held just short of it, so the song does not end at once.
+    expect((lavalink.getPlayer("guild-1") as any).seekCalls).toEqual([60_000, 179_000]);
   });
 
   it("starts a play-next song when nothing is playing", async () => {

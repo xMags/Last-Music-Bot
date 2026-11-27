@@ -385,6 +385,26 @@ function createController(
       calls.push({ method: "enqueue", guildId, encodedTrack, actor });
       return makeState();
     },
+    async seek(positionMs, guildId) {
+      calls.push({ method: "seek", guildId, positionMs } as ControllerCall);
+      return makeState();
+    },
+    async setVolume(volume, guildId) {
+      calls.push({ method: "setVolume", guildId, volume } as ControllerCall);
+      return makeState();
+    },
+    async previous(guildId) {
+      calls.push({ method: "previous", guildId });
+      return makeState();
+    },
+    async shuffleQueue(guildId) {
+      calls.push({ method: "shuffleQueue", guildId });
+      return makeState();
+    },
+    async setRepeatMode(mode, guildId) {
+      calls.push({ method: "setRepeatMode", guildId, mode } as ControllerCall);
+      return makeState();
+    },
     async enqueueNext(encodedTrack, guildId, actor) {
       calls.push({ method: "enqueueNext", guildId, encodedTrack, actor });
       return makeState();
@@ -1776,6 +1796,41 @@ describe("createApp", () => {
     expect(history.status).toBe(200);
   });
 
+  it("exposes previous, shuffle, seek, volume and repeat to guild controllers", async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
+    libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
+    libraryStore.initialize();
+    const calls: ControllerCall[] = [];
+    const app = createApp({
+      controller: createController(calls),
+      dashboardPath: pathFromTests(),
+      libraryStore,
+      config: makeConfig(),
+      spotifyAuth: createSpotifyAuthManager([]),
+      spotifyPlaylistImporter: createSpotifyPlaylistImporter([]),
+      logger: createLogger(),
+    });
+    const post = (route: string, body: Record<string, unknown> = {}) => request(app)
+      .post(`${route}?guildId=guild`)
+      .set("Origin", TEST_WEB_URL)
+      .set("Cookie", sessionCookie("user-a", "Alice"))
+      .send(body);
+
+    expect((await post("/api/previous")).status).toBe(200);
+    expect((await post("/api/queue/shuffle")).status).toBe(200);
+    expect((await post("/api/seek", { positionMs: 42_000 })).status).toBe(200);
+    expect((await post("/api/volume", { volume: 55 })).status).toBe(200);
+    expect((await post("/api/repeat", { mode: "one" })).status).toBe(200);
+    expect((await post("/api/volume", { volume: 150 })).status).toBe(400);
+    expect((await post("/api/repeat", { mode: "forever" })).status).toBe(400);
+    expect((await post("/api/seek", { positionMs: -5 })).status).toBe(400);
+
+    const actions = calls
+      .filter((call) => ["previous", "shuffleQueue", "seek", "setVolume", "setRepeatMode"].includes(call.method))
+      .map((call) => call.method);
+    expect(actions).toEqual(["previous", "shuffleQueue", "seek", "setVolume", "setRepeatMode"]);
+  });
+
   it("queues a song next or plays it now for guild controllers", async () => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
     libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
@@ -1807,7 +1862,7 @@ describe("createApp", () => {
     ]);
   });
 
-  it("returns mixes, stats and recently liked songs on Home, and charts when configured", async () => {
+  it("returns mixes and recently liked songs on Home, and charts when configured", async () => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), "last-music-app-"));
     libraryStore = new LibraryStore(path.join(tempDir, "library.db"));
     libraryStore.initialize();
@@ -1838,7 +1893,6 @@ describe("createApp", () => {
       expect.objectContaining({ artist: "Neon Harbor", tracks: expect.any(Array) }),
     ]);
     expect(home.body.mixes[0].tracks[0].identifier).toBe("a");
-    expect(home.body.stats).toEqual({ plays: 4, distinctTracks: 3, listenedMs: 800_000, topArtist: { name: "Neon Harbor", plays: 4 } });
     expect(home.body.recentlyLiked).toEqual([]);
     expect(home.body.likedCount).toBe(0);
 
