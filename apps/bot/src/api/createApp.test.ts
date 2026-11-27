@@ -25,6 +25,8 @@ const TEST_WEB_URL = "http://127.0.0.1:3000";
 const TEST_SESSION_SIGNING_KEY = "test-session-signing-key";
 const TEST_DATA_ENCRYPTION_KEY = "test-data-encryption-key";
 const TEST_JWT_SECRET = "test-legacy-jwt-secret";
+// Tests that do not check the audit log still write one; keep it out of the repository.
+const DEFAULT_TEST_AUDIT_ROOT = mkdtempSync(path.join(os.tmpdir(), "last-music-test-audit-"));
 const NO_SHARED_GUILD_MESSAGE = "You do not share any server with this bot yet.";
 let activeLibraryStore: LibraryStore | null = null;
 
@@ -87,7 +89,7 @@ function makeConfig(): RuntimeConfig {
     backupHourlyRetention: 48,
     backupDailyRetention: 14,
     auditLogRetentionDays: 30,
-    auditLogRoot: "audit",
+    auditLogRoot: DEFAULT_TEST_AUDIT_ROOT,
     dashboardPath: pathFromTests(),
     resumeTimeoutMs: 300_000,
     discordClientId: "resolved-client-id",
