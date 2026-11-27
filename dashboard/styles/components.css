@@ -1986,3 +1986,263 @@
 .search-results-header .section-title { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .search-results-header .inline-feedback { margin: 0; color: var(--text-faint); font-size: 0.9rem; }
 .search-results-header .inline-feedback:empty { display: none; }
+
+/* ── Size scale ────────────────────────────────────────────────────── */
+/* One compact scale for desktop: 14px body text, 12px secondary text,
+   20px shelf headings, 156px cards. Phone sizes stay in responsive.css,
+   which loads after this file. */
+
+/* Left navigation */
+.sidebar-nav li {
+  min-height: 42px;
+  gap: 20px;
+  font-size: 14px;
+  border-radius: 8px;
+}
+
+/* Search */
+.search-input-wrapper input {
+  min-height: 44px;
+  font-size: 14px;
+  border-radius: 14px;
+}
+
+/* Page titles (History, Playlists, Settings, search results) */
+.section-title {
+  font-size: 32px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+/* Home tiers and shelves */
+#homeShelvesContainer { gap: 52px; }
+.home-tier { gap: 32px; padding-top: 0; }
+.home-tier-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  padding-bottom: 10px;
+}
+.home-tier-title + * { margin-top: -14px; }
+.home-shelf { gap: 0; }
+.shelf-title {
+  font-size: 20px;
+  line-height: 26px;
+}
+.shelf-subtitle {
+  font-size: 13px;
+  line-height: 18px;
+  margin: 2px 0 16px;
+}
+.shelf-header .shelf-subtitle { margin-bottom: 16px; }
+.shelf-see-all { margin-bottom: 16px; }
+
+/* Cards: the cover is the card. No frame, so a card is exactly as wide as
+   its art and rows line up on the cover edges. */
+.shelf-carousel { gap: 20px; }
+.shelf-card {
+  flex: 0 0 156px;
+  width: 156px;
+  padding: 0;
+  gap: 12px;
+  background: transparent;
+  border: 0;
+}
+.shelf-card:hover { background: transparent; border-color: transparent; }
+.shelf-card-art {
+  border-radius: 14px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+}
+.shelf-card-art img { transition: filter 0.15s ease; }
+.shelf-card:hover .shelf-card-art img { filter: brightness(1.06); }
+.shelf-play-btn { width: 40px; height: 40px; }
+.shelf-card-info { gap: 0; }
+.shelf-card-title { font-size: 14px; line-height: 22px; }
+.shelf-card-meta { font-size: 12px; line-height: 18px; }
+.shelf-card-badge { font-size: 12px; line-height: 18px; margin-top: 0; }
+
+.artist-card {
+  flex: 0 0 156px;
+  width: 156px;
+  padding: 0;
+  gap: 12px;
+}
+.artist-card:hover { background: transparent; }
+.artist-card-art {
+  width: 156px;
+  height: 156px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+  transition: filter 0.15s ease;
+}
+.artist-card:hover .artist-card-art { filter: brightness(1.06); }
+.artist-card-name { font-size: 14px; line-height: 22px; }
+
+/* Search results and Liked: the same cards in a grid */
+.track-grid {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 24px 20px;
+}
+.track-grid .track-card {
+  padding: 0;
+  gap: 12px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.track-grid .track-card:hover { background: transparent; border-color: transparent; }
+.track-card-art {
+  border-radius: 14px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+}
+.track-card-info { gap: 0; }
+.track-title { font-size: 14px; line-height: 22px; }
+.track-meta { font-size: 12px; line-height: 18px; }
+
+/* Playlists: a full-width square tile, then the name */
+.playlist-grid {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 24px 20px;
+}
+.playlist-card {
+  padding: 0;
+  gap: 0;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+.playlist-card:hover { background: transparent; border-color: transparent; }
+.playlist-card::before {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 14px;
+  margin-bottom: 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+  transition: filter 0.15s ease;
+}
+.playlist-card:hover::before { filter: brightness(1.12); }
+.playlist-card-name {
+  display: block;
+  font-family: var(--font-family);
+  font-size: 14px;
+  line-height: 22px;
+  min-height: 0;
+  padding-right: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.playlist-card-meta { font-size: 12px; line-height: 18px; }
+.playlist-card-actions { top: 8px; right: 8px; }
+.playlist-delete-btn { background: rgba(7, 8, 15, 0.72); }
+
+/* List rows (History, playlist songs) */
+.history-row {
+  grid-template-columns: 20px 28px 36px minmax(0, 1fr) auto auto;
+  gap: 16px;
+  padding: 8px 20px;
+}
+.history-art { width: 36px; height: 36px; border-radius: 6px; }
+.history-index { font-size: 13px; }
+.history-title { font-size: 14px; line-height: 20px; }
+.history-meta { font-size: 12.5px; line-height: 18px; }
+.history-time { font-size: 13px; }
+.history-btn { width: 32px; height: 32px; }
+.history-btn svg { width: 16px; height: 16px; }
+
+/* Right panel: cover, title, then the queue */
+.queue-now { padding: 16px 24px 4px; gap: 16px; }
+.queue-now-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.queue-now-info { gap: 2px; }
+.queue-now-title {
+  font-size: 20px;
+  line-height: 26px;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.queue-now-meta { font-size: 13px; }
+.sidebar-header { padding: 20px 24px 10px; }
+.sidebar-header h2 {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sidebar-scrollable { padding: 0 16px 16px; }
+.queue-row {
+  grid-template-columns: 18px 44px minmax(0, 1fr) auto auto;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.queue-art,
+.queue-art-placeholder { width: 44px; height: 44px; border-radius: 8px; }
+.queue-index { font-size: 12px; }
+.queue-track-title { font-size: 14px; line-height: 20px; }
+.queue-track-meta { font-size: 12.5px; line-height: 18px; }
+
+/* Player bar */
+.player-bar {
+  min-height: 90px;
+  padding: 0 24px;
+  /* The right side (volume, stop, voice channel, connect) needs about 420px,
+     so it sizes to its controls; the seek column flexes around it. */
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 500px) auto;
+  gap: 20px;
+}
+@media (min-width: 1500px) {
+  /* Room for equal side columns, which keeps the controls centred. */
+  .player-bar { grid-template-columns: minmax(0, 1fr) minmax(320px, 500px) minmax(0, 1fr); }
+}
+.player-now-playing { gap: 16px; }
+.album-art { width: 52px; height: 52px; border-radius: 8px; }
+.track-info h3 { font-size: 14px; line-height: 18px; }
+.track-info p { font-size: 12px; line-height: 16px; margin-top: 2px; }
+.track-mode { font-size: 10.5px; }
+.player-controls { gap: 4px; }
+.controls-main { gap: 14px; }
+.ctrl-btn { width: 32px; height: 32px; }
+.ctrl-btn svg { width: 18px; height: 18px; }
+.play-btn { width: 40px; height: 40px; }
+.play-btn svg { width: 20px; height: 20px; }
+.progress-bar-wrapper { max-width: 500px; gap: 12px; }
+.time-current,
+.time-total { font-size: 11px; font-weight: 500; min-width: 32px; }
+
+/* Touch screens keep finger-sized controls. */
+@media (pointer: coarse) {
+  .ctrl-btn { width: 44px; height: 44px; }
+  .history-btn { width: 40px; height: 40px; }
+}
+
+/* Player bar right side on the compact scale: 36px pills, 13px text.
+   Desktop only; the phone bar has its own sizes in responsive.css. */
+@media (min-width: 769px) {
+  .player-voice-controls { gap: 12px; }
+  .player-voice-controls .voice-picker-minimal {
+    min-height: 36px;
+    padding: 0 12px;
+    flex-shrink: 0;
+  }
+  .player-voice-controls .voice-picker-minimal select { font-size: 13px; }
+  .player-voice-controls .connect-btn {
+    min-height: 36px;
+    padding: 0 16px;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+}
+
+/* Between the tablet drawer layout and 1180px the bar is tight: keep the
+   song readable and give the volume slider less room. */
+@media (max-width: 1180px) and (min-width: 961px) {
+  .player-bar { grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.3fr) auto; }
+  .volume-control input[type="range"] { width: 72px; }
+}

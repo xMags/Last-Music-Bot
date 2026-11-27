@@ -206,6 +206,7 @@
   }
   .player-voice-controls .voice-picker-minimal select {
     flex: 1 1 auto;
+    min-width: 0;
     max-width: none;
   }
   .player-voice-controls .action-btn { min-height: 40px; }
