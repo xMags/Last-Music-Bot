@@ -2838,3 +2838,21 @@ label.settings-row-title { cursor: pointer; }
 .track-grid,
 .playlist-grid,
 .mixes-grid { grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); }
+
+/* Collection page covers */
+.collection-cover { display: grid; place-items: center; background: var(--surface-3); position: relative; }
+.collection-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.collection-cover.is-round { border-radius: 50% !important; }
+.collection-cover.is-tile {
+  place-items: end start;
+  padding: 16px;
+  background: linear-gradient(135deg, var(--collection-color, var(--accent)), color-mix(in srgb, var(--collection-color, var(--accent)) 35%, #05060c));
+}
+.collection-cover-name {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #FFFFFF;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+}

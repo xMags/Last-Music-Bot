@@ -205,8 +205,13 @@
                 </div>
 
                 <div class="home-shelf" id="shelfRediscover" data-home-shelf="rediscover">
-                  <h3 class="shelf-title">Rediscover your favourites</h3>
-                  <p class="shelf-subtitle">Liked songs you haven't heard in a while</p>
+                  <div class="shelf-header">
+                    <div>
+                      <h3 class="shelf-title">Rediscover your favourites</h3>
+                      <p class="shelf-subtitle">Liked songs you haven't heard in a while</p>
+                    </div>
+                    <button type="button" class="shelf-see-all" data-see-shelf="rediscover">See all</button>
+                  </div>
                   <div class="shelf-carousel" id="carouselRediscover"></div>
                 </div>
               </section>
@@ -225,8 +230,13 @@
                 </div>
 
                 <div class="home-shelf home-shelf-social" id="shelfTrending" data-home-shelf="trending">
-                  <h3 class="shelf-title">Trending in your server</h3>
-                  <p class="shelf-subtitle">What people here are playing this week</p>
+                  <div class="shelf-header">
+                    <div>
+                      <h3 class="shelf-title">Trending in your server</h3>
+                      <p class="shelf-subtitle">What people here are playing this week</p>
+                    </div>
+                    <button type="button" class="shelf-see-all" data-see-shelf="trending">See all</button>
+                  </div>
                   <div class="shelf-carousel" id="carouselTrending"></div>
                 </div>
               </section>
@@ -236,8 +246,13 @@
                 <h2 class="home-tier-title" id="tierLibrary">From your library</h2>
 
                 <div class="home-shelf" id="shelfOnRotation" data-home-shelf="onRotation">
-                  <h3 class="shelf-title">Most played</h3>
-                  <p class="shelf-subtitle">Your top songs this month</p>
+                  <div class="shelf-header">
+                    <div>
+                      <h3 class="shelf-title">Most played</h3>
+                      <p class="shelf-subtitle">Your top songs this month</p>
+                    </div>
+                    <button type="button" class="shelf-see-all" data-see-shelf="onRotation">See all</button>
+                  </div>
                   <div class="shelf-carousel" id="carouselOnRotation"></div>
                 </div>
 
@@ -253,8 +268,13 @@
                 </div>
 
                 <div class="home-shelf" id="shelfRecentlyLiked" data-home-shelf="recentlyLiked">
-                  <h3 class="shelf-title">Recently added</h3>
-                  <p class="shelf-subtitle">New to your library: played, liked or saved</p>
+                  <div class="shelf-header">
+                    <div>
+                      <h3 class="shelf-title">Recently added</h3>
+                      <p class="shelf-subtitle">New to your library: played, liked or saved</p>
+                    </div>
+                    <button type="button" class="shelf-see-all" data-see-shelf="recentlyAdded">See all</button>
+                  </div>
                   <div class="shelf-carousel" id="carouselRecentlyLiked"></div>
                 </div>
               </section>
@@ -344,8 +364,12 @@
                 <p class="settings-lead">Made from what you play and like, and refreshed every day.</p>
               </header>
               <div class="mixes-grid" id="mixesGrid"></div>
-              <div class="mix-detail hidden" id="mixDetail"></div>
             </div>
+          </section>
+
+          <!-- Detail page for a mix, chart, artist, mood or a shelf's "See all" -->
+          <section class="view-section" id="viewCollection">
+            <div class="content-section mix-detail" id="collectionPage"></div>
           </section>
 
           <section class="view-section" id="viewPlaylists">
