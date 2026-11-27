@@ -558,11 +558,42 @@ function renderGreeting(mixes = null) {
   document.getElementById("homeGreetingTimeText").textContent = getTimeGreeting();
   document.getElementById("homeGreeting").textContent = name || "Welcome back";
   if (Array.isArray(mixes)) {
-    const first = mixes[0];
-    document.getElementById("homeGreetingSubtitle").textContent = first
-      ? `${mixes.length === 1 ? "Your mix is" : `${mixes.length} mixes are`} ready, starting with ${first.title}.`
-      : "What do you want to listen to?";
+    document.getElementById("homeGreetingSubtitle").textContent = mixes.length
+      ? `${mixes.length === 1 ? "Your mix is" : `${mixes.length} fresh mixes are`} ready, built from what you play.`
+      : "What do you want to hear?";
+    const firstMixTrack = mixes[0]?.tracks?.find((track) => getArtworkUrl(track));
+    homeHeroFallbackArtwork = firstMixTrack ? getArtworkUrl(firstMixTrack) : null;
+    renderHomeHeroBackdrop();
   }
+}
+
+// The hero's blurred backdrop: the current song's artwork, or else the first
+// mix's, so Home takes on the colours of what is playing.
+let homeHeroNowPlayingArtwork = null;
+let homeHeroFallbackArtwork = null;
+let homeHeroShownArtwork;
+
+function renderHomeHeroBackdrop() {
+  const backdrop = document.getElementById("homeHeroBackdrop");
+  if (!backdrop) return;
+  const url = homeHeroNowPlayingArtwork || homeHeroFallbackArtwork || null;
+  if (url === homeHeroShownArtwork) return;
+  homeHeroShownArtwork = url;
+  if (!url) {
+    backdrop.replaceChildren();
+    backdrop.classList.remove("is-ready");
+    return;
+  }
+  const image = createArtworkImage(url, "home-hero-backdrop-image", "eager");
+  // Fade in only once loaded, so a slow image never flashes a broken frame.
+  image.addEventListener("load", () => {
+    if (homeHeroShownArtwork === url) backdrop.classList.add("is-ready");
+  }, { once: true });
+  image.addEventListener("error", () => {
+    if (homeHeroShownArtwork === url) backdrop.classList.remove("is-ready");
+  }, { once: true });
+  backdrop.classList.remove("is-ready");
+  backdrop.replaceChildren(image);
 }
 
 function buildShelfCard(track, badge) {
@@ -752,7 +783,7 @@ async function quickShufflePlay() {
     // Queue up to 10
     const toQueue = unique.slice(0, 10);
     if (!toQueue.length) {
-      setErrorBanner("No tracks to shuffle — listen to some music first!");
+      setErrorBanner("Nothing to shuffle yet. Play a few songs first.");
       return;
     }
 
@@ -1177,6 +1208,8 @@ function renderQueueNow(payload) {
   if (!current) {
     queueNowArtworkUrl = undefined;
     queueNow.art.replaceChildren();
+    homeHeroNowPlayingArtwork = null;
+    renderHomeHeroBackdrop();
     return;
   }
 
@@ -1194,6 +1227,8 @@ function renderQueueNow(payload) {
     queueNow.art.replaceChildren(
       artworkUrl ? createArtworkImage(artworkUrl, "queue-now-image", "eager") : createMusicNotePlaceholder("queue-now-placeholder", 64),
     );
+    homeHeroNowPlayingArtwork = artworkUrl || null;
+    renderHomeHeroBackdrop();
   }
 }
 
@@ -1479,7 +1514,7 @@ const HOME_SHELF_OPTIONS = [
   ["artists", "Popular artists"],
   ["trending", "Trending in your server"],
   ["onRotation", "Most played"],
-  ["liked", "Your liked songs"],
+  ["liked", "Liked songs"],
   ["recentlyLiked", "Recently added"],
   ["moods", "Moods and genres"],
   ["genreCharts", "Charts by genre"],
