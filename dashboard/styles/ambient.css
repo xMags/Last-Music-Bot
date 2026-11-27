@@ -55,10 +55,18 @@
   backdrop-filter: blur(24px) saturate(1.4);
 }
 
-/* Floating surfaces sit over moving content, so they get a denser glass. */
+/* Native dropdown lists are drawn by the browser on its own (often light)
+   surface, so a translucent token there gives white text on near-white.
+   Options always get a solid colour. */
+:root:not([data-theme="amoled"]) select option { background-color: #161A2B; color: var(--text-main); }
+:root[data-theme="midnight"] select option { background-color: #1B1F42; }
+
+/* Floating and sticky surfaces sit over moving content, so they get a
+   denser glass. */
 :root:not([data-theme="amoled"]) .track-menu,
 :root:not([data-theme="amoled"]) .search-suggest,
 :root:not([data-theme="amoled"]) .user-dropdown,
+:root:not([data-theme="amoled"]) .settings-savebar,
 :root:not([data-theme="amoled"]) .modal-card {
   background: rgba(16, 18, 30, 0.78);
   -webkit-backdrop-filter: blur(28px) saturate(1.5);

@@ -511,7 +511,13 @@ function buildTrackRow(track, actionHandler) {
   meta.title = metaText;
 
   // Tapping the card runs its action (play or queue, as the caller decides).
-  makeActivatable(row, () => actionHandler(track));
+  makeActivatable(row, async () => {
+    try {
+      await actionHandler(track);
+    } catch (err) {
+      setErrorBanner(err?.message || "Failed to queue track.");
+    }
+  });
 
   if (trackKey) {
     likeBtn.dataset.trackKey = trackKey;
