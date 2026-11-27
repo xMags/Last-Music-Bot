@@ -1,11 +1,15 @@
+import { BadRequestError } from "../api/errors";
+import { displayArtistName } from "../library/homeInsights";
 import type { Logger } from "../logger";
 import type { TrackSummary } from "../types";
+import { EMPTY_DIRECTORY, type ChartsDirectory, type DirectoryChart } from "./youtubeChartsDirectory";
 
 /**
- * YouTube Music's official "Top 100 Songs" chart playlists, loaded through
- * Lavalink. Each ID was checked by loading it and reading the playlist name
- * YouTube returns. Which ones the Home page shows is a setting
- * (YOUTUBE_MUSIC_CHARTS), so a host can pick its own region.
+ * YouTube Music's official chart playlists, loaded through Lavalink. "auto"
+ * (the default, with "global") takes the region's charts from YouTube itself,
+ * so they follow wherever the bot is hosted; the named ones can be listed in
+ * YOUTUBE_MUSIC_CHARTS to pin a region. Each named ID was checked by loading
+ * it and reading the playlist name YouTube returned.
  */
 export const YOUTUBE_MUSIC_CHARTS = {
   global: { title: "Top songs worldwide", playlistId: "PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i" },
@@ -16,27 +20,39 @@ export const YOUTUBE_MUSIC_CHARTS = {
 } as const;
 
 export type YouTubeMusicChartId = keyof typeof YOUTUBE_MUSIC_CHARTS;
+/** A named chart, or "auto" for the host region's charts as YouTube reports them. */
+export type YouTubeMusicChartSetting = YouTubeMusicChartId | "auto";
 
-export function isYouTubeMusicChartId(value: string): value is YouTubeMusicChartId {
-  return Object.hasOwn(YOUTUBE_MUSIC_CHARTS, value);
+export function isYouTubeMusicChartSetting(value: string): value is YouTubeMusicChartSetting {
+  return value === "auto" || Object.hasOwn(YOUTUBE_MUSIC_CHARTS, value);
 }
 
 export type ChartShelf = {
-  id: YouTubeMusicChartId;
+  /** The chart's playlist ID, also used to play the whole chart. */
+  id: string;
   title: string;
   tracks: TrackSummary[];
 };
+
+export type ChartTile = { id: string; title: string };
+export type PopularArtist = { name: string; artworkUrl: string | null };
 
 type LavalinkSearchService = {
   searchRaw(query: string, guildId?: string | null, source?: string): Promise<unknown>;
 };
 
-type CacheEntry = { loadedAt: number; shelf: ChartShelf };
+type DirectorySource = { getDirectory(): Promise<ChartsDirectory> };
 
 // Charts change daily at most; an hour keeps them fresh without asking
 // YouTube again for every page load.
 const CHART_CACHE_TTL_MS = 60 * 60 * 1000;
-const TRACKS_PER_CHART = 20;
+const SHELF_LENGTH = 20;
+const PLAY_LENGTH = 50;
+// The region's first few charts are its headline ones ("Trending 20",
+// "Daily Top", "Top 100"); two shelves of them is enough for Home.
+const AUTO_REGION_SHELVES = 2;
+const POPULAR_ARTIST_COUNT = 12;
+const PLAYLIST_ID_PATTERN = /^(?:PL|OLAK5uy_)[A-Za-z0-9_-]{8,64}$/;
 
 function summarize(raw: any): TrackSummary | null {
   const encodedTrack = raw?.encoded ?? raw?.encodedTrack;
@@ -63,66 +79,126 @@ function extractTracks(result: any): unknown[] {
   return [];
 }
 
+/** "Shakira, Burna Boy" and "T-Series and 2 more" both credit their first artist. */
+export function leadArtist(author: string): string {
+  const first = author.replace(/\s+and\s+\d+\s+more$/i, "").split(/,|&| x | feat\.? | ft\.? /i)[0] ?? author;
+  return displayArtistName(first.trim());
+}
+
 export class YouTubeChartsService {
-  private readonly cache = new Map<YouTubeMusicChartId, CacheEntry>();
-  /** One load per chart at a time; concurrent page loads share it. */
-  private readonly inFlight = new Map<YouTubeMusicChartId, Promise<ChartShelf | null>>();
+  private readonly cache = new Map<string, { loadedAt: number; tracks: TrackSummary[] }>();
+  /** One load per playlist at a time; concurrent page loads share it. */
+  private readonly inFlight = new Map<string, Promise<TrackSummary[] | null>>();
 
   constructor(
     private readonly lavalink: LavalinkSearchService,
-    private readonly chartIds: YouTubeMusicChartId[],
+    private readonly settings: YouTubeMusicChartSetting[],
     private readonly log: Logger,
+    private readonly directory: DirectorySource = { getDirectory: async () => EMPTY_DIRECTORY },
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** The configured charts that could be loaded, in configured order. */
+  /** The chart shelves Home shows, in configured order, without duplicates. */
   async getCharts(): Promise<ChartShelf[]> {
-    const shelves = await Promise.all(this.chartIds.map((id) => this.getChart(id)));
-    return shelves.filter((shelf): shelf is ChartShelf => shelf !== null && shelf.tracks.length > 0);
+    const wanted = await this.resolveShelves();
+    const loaded = await Promise.all(wanted.map(async (chart) => {
+      const tracks = await this.loadPlaylist(chart.playlistId);
+      return tracks?.length ? { id: chart.playlistId, title: chart.title, tracks: tracks.slice(0, SHELF_LENGTH) } : null;
+    }));
+    return loaded.filter((shelf): shelf is ChartShelf => shelf !== null);
   }
 
-  private async getChart(id: YouTubeMusicChartId): Promise<ChartShelf | null> {
-    const cached = this.cache.get(id);
+  /** The region's genre and language charts, for Explore; only when "auto" is on. */
+  async getGenreCharts(): Promise<ChartTile[]> {
+    if (!this.settings.includes("auto")) return [];
+    const directory = await this.directory.getDirectory();
+    return directory.genreCharts.map((chart) => ({ id: chart.playlistId, title: chart.title }));
+  }
+
+  /** Artists who appear most across the chart shelves, best placed first. */
+  async getPopularArtists(): Promise<PopularArtist[]> {
+    const shelves = await this.getCharts();
+    const scores = new Map<string, { name: string; score: number; artworkUrl: string | null }>();
+    for (const shelf of shelves) {
+      shelf.tracks.forEach((track, index) => {
+        const name = leadArtist(track.author);
+        if (!name) return;
+        const key = name.toLowerCase();
+        const entry = scores.get(key) ?? { name, score: 0, artworkUrl: track.artworkUrl };
+        // Higher chart places count for more.
+        entry.score += SHELF_LENGTH - index;
+        scores.set(key, entry);
+      });
+    }
+    return [...scores.values()]
+      .sort((left, right) => right.score - left.score)
+      .slice(0, POPULAR_ARTIST_COUNT)
+      .map((entry) => ({ name: entry.name, artworkUrl: entry.artworkUrl }));
+  }
+
+  /** A whole chart to play. Only charts Home offers can be loaded this way. */
+  async getChartTracks(playlistId: string): Promise<TrackSummary[]> {
+    if (!PLAYLIST_ID_PATTERN.test(playlistId)) {
+      throw new BadRequestError("Unknown chart.");
+    }
+    const offered = [...(await this.resolveShelves()), ...(await this.getGenreCharts()).map((tile) => ({ playlistId: tile.id, title: tile.title }))];
+    if (!offered.some((chart) => chart.playlistId === playlistId)) {
+      throw new BadRequestError("Unknown chart.");
+    }
+    return (await this.loadPlaylist(playlistId) ?? []).slice(0, PLAY_LENGTH);
+  }
+
+  private async resolveShelves(): Promise<DirectoryChart[]> {
+    const shelves: DirectoryChart[] = [];
+    const add = (chart: DirectoryChart): void => {
+      if (!shelves.some((existing) => existing.playlistId === chart.playlistId)) shelves.push(chart);
+    };
+    for (const setting of this.settings) {
+      if (setting === "auto") {
+        const directory = await this.directory.getDirectory();
+        directory.regionCharts.slice(0, AUTO_REGION_SHELVES).forEach(add);
+      } else {
+        const chart = YOUTUBE_MUSIC_CHARTS[setting];
+        add({ playlistId: chart.playlistId, title: chart.title });
+      }
+    }
+    return shelves;
+  }
+
+  private async loadPlaylist(playlistId: string): Promise<TrackSummary[] | null> {
+    const cached = this.cache.get(playlistId);
     if (cached && this.now() - cached.loadedAt < CHART_CACHE_TTL_MS) {
-      return cached.shelf;
+      return cached.tracks;
     }
 
-    const pending = this.inFlight.get(id);
+    const pending = this.inFlight.get(playlistId);
     if (pending) {
       return pending;
     }
 
-    const load = this.loadChart(id)
-      .then((shelf) => {
-        this.cache.set(id, { loadedAt: this.now(), shelf });
-        return shelf;
+    const load = this.lavalink.searchRaw(`https://music.youtube.com/playlist?list=${playlistId}`, undefined, "home-charts")
+      .then((result) => {
+        const tracks = extractTracks(result)
+          .map(summarize)
+          .filter((track): track is TrackSummary => track !== null);
+        if (!tracks.length) {
+          throw new Error("The chart playlist came back empty.");
+        }
+        this.cache.set(playlistId, { loadedAt: this.now(), tracks });
+        return tracks;
       })
       .catch((error: unknown) => {
         this.log.warn("Could not load a YouTube Music chart.", {
-          chart: id,
+          playlistId,
           error: error instanceof Error ? error.message : String(error),
         });
         // A stale chart beats an empty shelf while YouTube is unreachable.
-        return cached?.shelf ?? null;
+        return cached?.tracks ?? null;
       })
       .finally(() => {
-        this.inFlight.delete(id);
+        this.inFlight.delete(playlistId);
       });
-    this.inFlight.set(id, load);
+    this.inFlight.set(playlistId, load);
     return load;
-  }
-
-  private async loadChart(id: YouTubeMusicChartId): Promise<ChartShelf> {
-    const chart = YOUTUBE_MUSIC_CHARTS[id];
-    const url = `https://music.youtube.com/playlist?list=${chart.playlistId}`;
-    const result = await this.lavalink.searchRaw(url, undefined, "home-charts");
-    const tracks = extractTracks(result)
-      .map(summarize)
-      .filter((track): track is TrackSummary => track !== null)
-      .slice(0, TRACKS_PER_CHART);
-    if (!tracks.length) {
-      throw new Error("The chart playlist came back empty.");
-    }
-    return { id, title: chart.title, tracks };
   }
 }

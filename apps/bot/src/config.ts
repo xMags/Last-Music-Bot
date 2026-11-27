@@ -5,7 +5,7 @@ import type { Client } from "discord.js";
 import dotenv from "dotenv";
 import { z } from "zod";
 import type { Logger } from "./logger";
-import { isYouTubeMusicChartId, type YouTubeMusicChartId } from "./youtube/youtubeChartsService";
+import { isYouTubeMusicChartSetting, type YouTubeMusicChartSetting } from "./youtube/youtubeChartsService";
 
 const repoRoot = path.resolve(__dirname, "../../..");
 
@@ -146,7 +146,7 @@ const envSchema = z.object({
   BACKUP_DAILY_RETENTION: z.coerce.number().int().nonnegative().default(14),
   AUDIT_LOG_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
   // Comma-separated YouTube Music charts for the Home page; see youtubeChartsService.
-  YOUTUBE_MUSIC_CHARTS: z.string().default("global"),
+  YOUTUBE_MUSIC_CHARTS: z.string().default("global,auto"),
   DISCORD_CLIENT_SECRET: z.string().default(""),
   JWT_SECRET: z.preprocess(
     (value) => {
@@ -179,7 +179,7 @@ export type AppConfig = {
   spotifyClientSecret: string | null;
   spotifyMarket?: string | null;
   /** YouTube Music charts shown on Home, in order. Empty hides the shelf. */
-  youtubeMusicCharts?: YouTubeMusicChartId[];
+  youtubeMusicCharts?: YouTubeMusicChartSetting[];
   /** Names in YOUTUBE_MUSIC_CHARTS that are not known charts. */
   unknownYouTubeMusicCharts?: string[];
   webHost: string;
@@ -210,11 +210,11 @@ export type RuntimeConfig = Omit<AppConfig, "configuredGuildId"> & {
 };
 
 /** Splits the setting into known chart names and unknown ones (reported as a warning). */
-function parseYouTubeMusicCharts(value: string): { known: YouTubeMusicChartId[]; unknown: string[] } {
+function parseYouTubeMusicCharts(value: string): { known: YouTubeMusicChartSetting[]; unknown: string[] } {
   const names = [...new Set(value.split(",").map((name) => name.trim().toLowerCase()).filter(Boolean))];
   return {
-    known: names.filter(isYouTubeMusicChartId),
-    unknown: names.filter((name) => !isYouTubeMusicChartId(name)),
+    known: names.filter(isYouTubeMusicChartSetting),
+    unknown: names.filter((name) => !isYouTubeMusicChartSetting(name)),
   };
 }
 

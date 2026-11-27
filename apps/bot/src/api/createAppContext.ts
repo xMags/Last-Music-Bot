@@ -12,7 +12,8 @@ import type { Logger } from "../logger";
 import type { SpotifyAuthManager } from "../spotify/spotifyAuthService";
 import type { SpotifyPlaylistImporter } from "../spotify/spotifyPlaylistImportService";
 import type { YouTubePlaylistImporter } from "../youtube/youtubePlaylistImportService";
-import type { ChartShelf } from "../youtube/youtubeChartsService";
+import type { ChartShelf, ChartTile, PopularArtist } from "../youtube/youtubeChartsService";
+import type { DiscoveryMix } from "../youtube/youtubeDiscoveryService";
 import { type DashboardSessionRow, LibraryStore } from "../store/libraryStore";
 import type { GuildInfo, MusicController, QueueActor, TrackSummary, VoiceChannelsResponse } from "../types";
 
@@ -170,7 +171,17 @@ export type CreateAppOptions = {
   /** Omitted where YouTube import is not offered; its route then answers 503. */
   youtubePlaylistImporter?: YouTubePlaylistImporter;
   /** YouTube Music chart shelves for Home; omitted, the shelf stays empty. */
-  youtubeCharts?: { getCharts(): Promise<ChartShelf[]> };
+  youtubeCharts?: {
+    getCharts(): Promise<ChartShelf[]>;
+    getGenreCharts?(): Promise<ChartTile[]>;
+    getPopularArtists?(): Promise<PopularArtist[]>;
+    getChartTracks?(playlistId: string): Promise<TrackSummary[]>;
+  };
+  /** Mood and artist mixes for Home Explore; omitted, those routes answer 503. */
+  youtubeDiscovery?: {
+    getMoodMix(id: string): Promise<DiscoveryMix>;
+    getArtistMix(name: string): Promise<DiscoveryMix>;
+  };
   logger: Logger;
   dashboardPath: string;
 };
