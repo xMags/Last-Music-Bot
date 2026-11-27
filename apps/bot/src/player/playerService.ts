@@ -86,6 +86,28 @@ type ResolvedVoiceChannel = {
   summary: VoiceChannelSummary;
 };
 
+/**
+ * Track-end reasons that mean the bot itself ended the track, so playback must
+ * not advance because of them. Lavalink reports "replaced" when `player.play`
+ * starts a track over one that is still loaded, which `connect` does whenever
+ * it resumes the current song (and `/play` connects every time). Treating that
+ * as a natural end would skip the song being listened to. "cleanup" is
+ * reported when the player is torn down, where advancing is meaningless too.
+ */
+const SELF_INFLICTED_TRACK_END_REASONS = new Set(["replaced", "cleanup"]);
+
+/** Shown in Discord and the dashboard when a song fails; the cause is only logged. */
+const TRACK_SKIPPED_TEXT = "A song couldn't be played, so it was skipped.";
+const PLAYBACK_STOPPED_AFTER_FAILURES_TEXT =
+  "Several songs in a row couldn't be played, so playback stopped. Add a song to start again.";
+// Songs that may fail in a row before playback stops instead of moving on.
+const MAX_CONSECUTIVE_PLAYBACK_FAILURES = 5;
+
+function isSelfInflictedTrackEnd(payload: unknown): boolean {
+  const reason = (payload as { reason?: unknown } | null)?.reason;
+  return typeof reason === "string" && SELF_INFLICTED_TRACK_END_REASONS.has(reason.toLowerCase());
+}
+
 export class PlayerService implements MusicController {
   private activeGuildId: string;
   private selectedVoiceChannelId: string | null = null;
@@ -108,6 +130,8 @@ export class PlayerService implements MusicController {
   private operationChain: Promise<void> = Promise.resolve();
   private lastPersistAt = 0;
   private ignoreNextTrackEnd = false;
+  /** Songs that failed to play in a row; reset once a song produces audio. */
+  private consecutivePlaybackFailures = 0;
   private ignoreNextTrackEndTimer: NodeJS.Timeout | null = null;
   private pendingHistoryTrackEncoded: string | null = null;
   private initializePromise: Promise<void> | null = null;
@@ -602,7 +626,10 @@ export class PlayerService implements MusicController {
         this.paused = false;
         this.currentPositionMs = 0;
         this.currentTrackStartedAt = Date.now();
-        this.lastError = null;
+        // Keep the "skipped" notice while the replacement for a failed song plays.
+        if (this.lastError !== TRACK_SKIPPED_TEXT) {
+          this.lastError = null;
+        }
         await this.persistSnapshot();
         this.scheduleAutoplayTailRefresh();
         this.scheduleNowPlayingAnnouncement(this.current, 0);
@@ -612,6 +639,11 @@ export class PlayerService implements MusicController {
     this.lavalink.manager.on("playerUpdate", (_oldPlayer: any, newPlayer: any) => {
       if (!this.isActiveGuild(newPlayer.guildId) || !this.current) {
         return;
+      }
+
+      // A song that is actually producing audio ends any run of failed starts.
+      if (Number(newPlayer.position ?? 0) >= 1_000) {
+        this.consecutivePlaybackFailures = 0;
       }
 
       if (Date.now() - this.lastPersistAt < 5_000) {
@@ -626,63 +658,34 @@ export class PlayerService implements MusicController {
       });
     });
 
-    this.lavalink.manager.on("trackEnd", (player: any) => {
-      if (!this.isActiveGuild(player.guildId)) {
-        return;
-      }
-
-      if (this.consumeIgnoredTrackEnd()) {
-        return;
-      }
-
-      void this.runExclusive(async () => {
-        const finishedTrack = this.current ? cloneTrack(this.current) : null;
-        if (finishedTrack) {
-          this.recordRecommendationEvent("play_complete", finishedTrack, {
-            source: finishedTrack.queueSource ?? "manual",
-            previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
-            positionMs: this.getCurrentPositionMs(),
-          });
-          this.rememberCompletedTrack(finishedTrack);
-        }
-        await this.advancePlayback(player, finishedTrack);
-      });
+    this.lavalink.manager.on("trackEnd", (player: any, track: any, payload: any) => {
+      this.handleTrackEnd(player, track, payload);
     });
 
     // When autoSkip is false and the library's internal queue is empty,
     // lavalink-client emits "queueEnd" instead of "trackEnd". Since we
     // manage our own queue, we must also handle this event to advance playback.
-    this.lavalink.manager.on("queueEnd", (player: any) => {
-      if (!this.isActiveGuild(player.guildId)) {
-        return;
-      }
-
-      if (this.consumeIgnoredTrackEnd()) {
-        return;
-      }
-
-      void this.runExclusive(async () => {
-        const finishedTrack = this.current ? cloneTrack(this.current) : null;
-        if (finishedTrack) {
-          this.recordRecommendationEvent("play_complete", finishedTrack, {
-            source: finishedTrack.queueSource ?? "manual",
-            previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
-            positionMs: this.getCurrentPositionMs(),
-          });
-          this.rememberCompletedTrack(finishedTrack);
-        }
-        await this.advancePlayback(player, finishedTrack);
-      });
+    this.lavalink.manager.on("queueEnd", (player: any, track: any, payload: any) => {
+      this.handleTrackEnd(player, track, payload);
     });
 
-    this.lavalink.manager.on("trackError", (player: any, _track: any, payload: any) => {
+    this.lavalink.manager.on("trackError", (player: any, track: any, payload: any) => {
       if (!this.isActiveGuild(player.guildId)) {
         return;
       }
 
       void this.runExclusive(async () => {
-        this.lastError = payload?.exception?.message ?? "Track playback failed.";
+        if (this.isStaleTrackEvent(track)) {
+          return;
+        }
+
         const failedTrack = this.current ? cloneTrack(this.current) : null;
+        // The exception names Lavalink clients and hosts, so it only goes to the log.
+        this.log.warn("Track could not be played; skipping it.", {
+          guildId: this.activeGuildId,
+          title: failedTrack?.title ?? null,
+          error: payload?.exception?.message ?? null,
+        });
         if (failedTrack && this.getCurrentPositionMs() < AUTOPLAY_SKIP_EARLY_THRESHOLD_MS) {
           this.recordRecommendationEvent("skip_early", failedTrack, {
             source: failedTrack.queueSource ?? "manual",
@@ -690,7 +693,27 @@ export class PlayerService implements MusicController {
             positionMs: this.getCurrentPositionMs(),
           });
         }
+
+        this.consecutivePlaybackFailures += 1;
+        if (this.consecutivePlaybackFailures >= MAX_CONSECUTIVE_PLAYBACK_FAILURES) {
+          // Past a few failures in a row the source itself is likely failing (for
+          // example YouTube refusing every request), and moving on would only
+          // drop the rest of the queue one song at a time. Stop and keep it.
+          this.consecutivePlaybackFailures = 0;
+          this.lastError = PLAYBACK_STOPPED_AFTER_FAILURES_TEXT;
+          this.current = null;
+          this.currentPositionMs = 0;
+          this.playing = false;
+          this.paused = false;
+          this.pendingHistoryTrackEncoded = null;
+          await this.persistSnapshot();
+          return;
+        }
+
         await this.advancePlayback(player, failedTrack);
+        // Set after advancing, because starting the next song clears lastError.
+        this.lastError = TRACK_SKIPPED_TEXT;
+        await this.persistSnapshot();
       });
     });
 
@@ -1985,6 +2008,54 @@ export class PlayerService implements MusicController {
       () => undefined,
     );
     return nextOperation;
+  }
+
+  /** Advances playback when the current song ends, unless the bot caused the end or it is stale. */
+  private handleTrackEnd(player: any, track: any, payload: any): void {
+    if (!this.isActiveGuild(player.guildId)) {
+      return;
+    }
+
+    if (isSelfInflictedTrackEnd(payload)) {
+      return;
+    }
+
+    if (this.consumeIgnoredTrackEnd()) {
+      return;
+    }
+
+    void this.runExclusive(async () => {
+      if (this.isStaleTrackEvent(track)) {
+        return;
+      }
+
+      const finishedTrack = this.current ? cloneTrack(this.current) : null;
+      if (finishedTrack) {
+        this.recordRecommendationEvent("play_complete", finishedTrack, {
+          source: finishedTrack.queueSource ?? "manual",
+          previousTrack: this.recentCompletedTracks[this.recentCompletedTracks.length - 1] ?? null,
+          positionMs: this.getCurrentPositionMs(),
+        });
+        this.rememberCompletedTrack(finishedTrack);
+      }
+      await this.advancePlayback(player, finishedTrack);
+    });
+  }
+
+  /**
+   * Whether a Lavalink event is about a song other than the current one. A
+   * failed load arrives as an exception and then a "loadFailed" end for the
+   * same song; by the time the end is handled the exception has already moved
+   * on, so acting on it again would skip the following song too. An event for
+   * a named song while nothing is current (playback was stopped) is stale as
+   * well. Events that name no track are treated as current.
+   */
+  private isStaleTrackEvent(track: any): boolean {
+    const encoded = typeof track?.encoded === "string" ? track.encoded : null;
+    if (!encoded) {
+      return false;
+    }
+    return !this.current || encoded !== this.current.encodedTrack;
   }
 
   private armIgnoreTrackEnd(): void {

@@ -777,6 +777,92 @@ describe("PlayerService history attribution", () => {
     expect(payload.voiceChannels.map((channel) => channel.id)).toEqual(["voice-2"]);
   });
 
+  it("does not advance the queue on track ends the bot caused itself", async () => {
+    const { service, lavalink } = await createService();
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+    await service.enqueue("encoded-manual-2", undefined, { userId: "user-b", username: "Bob", avatar: null });
+
+    // Restarting the same song over a live player (as connect does) reports "replaced".
+    lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, createRawTrack("encoded-track"), { reason: "replaced" });
+    lavalink.manager.emit("queueEnd", { guildId: "guild-1" }, createRawTrack("encoded-track"), { reason: "cleanup" });
+    await delay(0);
+
+    let state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-track");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-manual-2"]);
+
+    // A genuine end still advances.
+    lavalink.manager.emit("trackEnd", { guildId: "guild-1" }, createRawTrack("encoded-track"), { reason: "finished" });
+    await delay(0);
+
+    state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-manual-2");
+    expect(state.queue).toEqual([]);
+  });
+
+  it("skips only the song that failed, not the one after it", async () => {
+    const { service, lavalink } = await createService();
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+    await service.enqueue("encoded-manual-2", undefined, { userId: "user-b", username: "Bob", avatar: null });
+    await service.enqueue("encoded-manual-3", undefined, { userId: "user-b", username: "Bob", avatar: null });
+
+    // Lavalink reports a load failure as an exception followed by a "loadFailed" end
+    // for the same track; with the bot's own queue the library surfaces it as queueEnd.
+    const failed = createRawTrack("encoded-track");
+    lavalink.manager.emit("trackError", { guildId: "guild-1" }, failed, {
+      exception: { message: "All clients failed to load the item. Client [WEB] failed: internal detail" },
+    });
+    lavalink.manager.emit("queueEnd", { guildId: "guild-1" }, failed, { reason: "loadFailed" });
+    await delay(0);
+
+    const state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-manual-2");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-manual-3"]);
+    expect(state.lastError).toBe("A song couldn't be played, so it was skipped.");
+  });
+
+  it("stops after five songs in a row fail and keeps the rest of the queue", async () => {
+    const { service, lavalink } = await createService();
+
+    await service.enqueue("encoded-track", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    lavalink.manager.emit("trackStart", { guildId: "guild-1" }, createRawTrack("encoded-track"));
+    await delay(0);
+    for (const encoded of ["encoded-f2", "encoded-f3", "encoded-f4", "encoded-f5", "encoded-ok-6", "encoded-ok-7"]) {
+      await service.enqueue(encoded, undefined, { userId: "user-a", username: "Alice", avatar: null });
+    }
+
+    for (const encoded of ["encoded-track", "encoded-f2", "encoded-f3", "encoded-f4", "encoded-f5"]) {
+      lavalink.manager.emit("trackError", { guildId: "guild-1" }, createRawTrack(encoded), {
+        exception: { message: "All clients failed to load the item." },
+      });
+      await delay(0);
+    }
+
+    // The last failure's own "loadFailed" end must not restart playback.
+    lavalink.manager.emit("queueEnd", { guildId: "guild-1" }, createRawTrack("encoded-f5"), { reason: "loadFailed" });
+    await delay(0);
+
+    let state = await service.getState();
+    expect(state.current).toBeNull();
+    expect(state.playing).toBe(false);
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-ok-6", "encoded-ok-7"]);
+    expect(state.lastError).toBe(
+      "Several songs in a row couldn't be played, so playback stopped. Add a song to start again.",
+    );
+
+    // Adding a song starts the kept queue again.
+    await service.enqueue("encoded-new", undefined, { userId: "user-a", username: "Alice", avatar: null });
+    state = await service.getState();
+    expect(state.current?.encodedTrack).toBe("encoded-ok-6");
+    expect(state.queue.map((track) => track.encodedTrack)).toEqual(["encoded-ok-7", "encoded-new"]);
+  });
+
   it("does not autoplay when the guild toggle is disabled", async () => {
     const { service, lavalink, spotifyCatalog } = await createService();
 
